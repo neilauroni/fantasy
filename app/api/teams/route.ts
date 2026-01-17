@@ -29,7 +29,14 @@ export async function GET() {
       ORDER BY total_points DESC, t.name ASC
     `;
 
-    return NextResponse.json(result.rows);
+    // Ensure numeric types are properly converted (Postgres may return strings)
+    const teams = result.rows.map(team => ({
+      ...team,
+      total_points: Number(team.total_points) || 0,
+      player_count: Number(team.player_count) || 0,
+    }));
+
+    return NextResponse.json(teams);
   } catch (error) {
     console.error('Error fetching teams:', error);
     return NextResponse.json({ error: 'Failed to fetch teams' }, { status: 500 });
