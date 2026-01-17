@@ -14,6 +14,7 @@ interface Team {
   id: number;
   name: string;
   total_points: number;
+  player_count?: number;
   players?: Player[];
 }
 
