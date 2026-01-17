@@ -118,7 +118,7 @@ export default function DashboardPage() {
           </div>
           <div className="bg-espn-dark rounded-lg p-4 text-center shadow-lg">
             <div className="text-2xl font-bold text-espn-accent">
-              {teams.reduce((sum, team) => sum + (team.total_points || 0), 0)}
+              {teams.reduce((sum, team) => sum + (Number(team.total_points) || 0), 0)}
             </div>
             <div className="text-sm text-gray-400 mt-1">Total Points</div>
           </div>

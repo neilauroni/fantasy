@@ -20,7 +20,7 @@ export async function GET() {
         t.id,
         t.name,
         t.created_at,
-        COALESCE(SUM(d.points), 0) as total_points
+        CAST(COALESCE(SUM(d.points), 0) AS INTEGER) as total_points
       FROM teams t
       LEFT JOIN players p ON t.id = p.team_id
       LEFT JOIN drinks d ON p.id = d.player_id
