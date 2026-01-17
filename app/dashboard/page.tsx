@@ -183,7 +183,7 @@ export default function DashboardPage() {
                             {team.name}
                           </div>
                           <div className="text-gray-400 text-sm">
-                            {team.players?.length || 0} players
+                            {Number(team.player_count) || 0} players
                           </div>
                         </div>
 

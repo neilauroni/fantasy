@@ -99,6 +99,7 @@ export const fileDb = {
       return {
         ...team,
         total_points,
+        player_count: teamPlayers.length,
       };
     }).sort((a, b) => b.total_points - a.total_points);
 
