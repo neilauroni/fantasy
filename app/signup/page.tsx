@@ -185,13 +185,21 @@ export default function SignupPage() {
               />
             </div>
 
-            <button
-              onClick={() => playerName.trim() && setStep('team')}
-              disabled={!playerName.trim()}
-              className="w-full bg-espn-accent hover:bg-orange-600 disabled:bg-gray-600 disabled:cursor-not-allowed text-white font-bold py-3 px-4 rounded-lg transition-colors"
-            >
-              Continue
-            </button>
+            <div className="flex space-x-3">
+              <button
+                onClick={() => setMode('choice')}
+                className="flex-1 bg-espn-gray hover:bg-espn-lightgray text-white font-bold py-3 px-4 rounded-lg transition-colors"
+              >
+                Back
+              </button>
+              <button
+                onClick={() => playerName.trim() && setStep('team')}
+                disabled={!playerName.trim()}
+                className="flex-1 bg-espn-accent hover:bg-orange-600 disabled:bg-gray-600 disabled:cursor-not-allowed text-white font-bold py-3 px-4 rounded-lg transition-colors"
+              >
+                Continue
+              </button>
+            </div>
           </div>
         ) : (
           <div className="space-y-6">
@@ -234,13 +242,7 @@ export default function SignupPage() {
 
             <div className="flex space-x-3">
               <button
-                onClick={() => {
-                  if (step === 'name') {
-                    setMode('choice');
-                  } else {
-                    setStep('name');
-                  }
-                }}
+                onClick={() => setStep('name')}
                 className="flex-1 bg-espn-gray hover:bg-espn-lightgray text-white font-bold py-3 px-4 rounded-lg transition-colors"
               >
                 Back
