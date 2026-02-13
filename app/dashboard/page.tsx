@@ -105,7 +105,7 @@ export default function DashboardPage() {
       const response = await fetch(`/api/players?leagueId=${id}`);
       if (response.ok) {
         const data = await response.json();
-        setLeaguePlayers(data);
+        if (Array.isArray(data)) setLeaguePlayers(data);
       }
     } catch (error) {
       console.error('Error fetching league players:', error);
@@ -152,6 +152,7 @@ export default function DashboardPage() {
       const url = savedLeagueId ? `/api/teams?leagueId=${savedLeagueId}` : '/api/teams';
       const response = await fetch(url);
       const data = await response.json();
+      if (!Array.isArray(data)) return;
       setTeams((prevTeams) =>
         data.map((team: Team) => {
           const prev = prevTeams.find((t) => t.id === team.id);

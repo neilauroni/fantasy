@@ -41,7 +41,7 @@ export async function GET() {
     return NextResponse.json(result.rows);
   } catch (error) {
     console.error('Error fetching leagues:', error);
-    return NextResponse.json({ error: 'Failed to fetch leagues' }, { status: 500 });
+    return NextResponse.json([]);
   }
 }
 

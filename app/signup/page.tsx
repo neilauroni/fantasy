@@ -34,7 +34,7 @@ export default function SignupPage() {
       try {
         const response = await fetch('/api/players');
         const players = await response.json();
-        setExistingPlayers(players);
+        if (Array.isArray(players)) setExistingPlayers(players);
       } catch (error) {
         console.error('Error fetching players:', error);
       }
@@ -123,7 +123,7 @@ export default function SignupPage() {
     try {
       const response = await fetch('/api/leagues');
       const leagues = await response.json();
-      setAllLeagues(leagues);
+      if (Array.isArray(leagues)) setAllLeagues(leagues);
       setMode('browse-leagues');
     } catch (error) {
       console.error('Error fetching leagues:', error);

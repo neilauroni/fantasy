@@ -76,6 +76,23 @@ export async function initDatabase() {
       )
     `;
 
+    await sql`
+      CREATE TABLE IF NOT EXISTS events (
+        id SERIAL PRIMARY KEY,
+        league_id INTEGER REFERENCES leagues(id) ON DELETE CASCADE,
+        started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        duration_ms INTEGER NOT NULL DEFAULT 600000,
+        multiplier INTEGER NOT NULL DEFAULT 2
+      )
+    `;
+
+    // Migration: add league_id to teams if missing
+    try {
+      await sql`ALTER TABLE teams ADD COLUMN IF NOT EXISTS league_id INTEGER REFERENCES leagues(id) ON DELETE CASCADE`;
+    } catch (e) {
+      // Column may already exist
+    }
+
     return { success: true };
   } catch (error) {
     console.error('Database initialization error:', error);
