@@ -33,6 +33,17 @@ interface HappyHourEvent {
   remaining_ms: number;
 }
 
+interface RecentDrink {
+  id: number;
+  player_name: string;
+  team_name: string;
+  drink_type: string;
+  points: number;
+  player_total: number;
+  team_total: number;
+  timestamp: string;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const [teams, setTeams] = useState<Team[]>([]);
@@ -46,6 +57,9 @@ export default function DashboardPage() {
   const [leaguePlayers, setLeaguePlayers] = useState<Player[]>([]);
   const [showPlayerSwitcher, setShowPlayerSwitcher] = useState(false);
   const switcherRef = useRef<HTMLDivElement>(null);
+
+  // Ticker state
+  const [recentDrinks, setRecentDrinks] = useState<RecentDrink[]>([]);
 
   // Happy Hour state
   const [happyHour, setHappyHour] = useState<HappyHourEvent | null>(null);
@@ -61,6 +75,7 @@ export default function DashboardPage() {
     if (savedLeagueId) {
       fetchLeagueInfo(savedLeagueId);
       fetchLeaguePlayers(savedLeagueId);
+      fetchRecentDrinks(savedLeagueId);
       checkHappyHour(savedLeagueId);
       happyHourInterval.current = setInterval(() => checkHappyHour(savedLeagueId), 10000);
     }
@@ -74,6 +89,12 @@ export default function DashboardPage() {
   useEffect(() => {
     fetchTeams();
     const interval = setInterval(fetchTeams, 5000);
+    return () => clearInterval(interval);
+  }, [leagueId]);
+
+  useEffect(() => {
+    if (!leagueId) return;
+    const interval = setInterval(() => fetchRecentDrinks(leagueId), 10000);
     return () => clearInterval(interval);
   }, [leagueId]);
 
@@ -109,6 +130,18 @@ export default function DashboardPage() {
       }
     } catch (error) {
       console.error('Error fetching league players:', error);
+    }
+  };
+
+  const fetchRecentDrinks = async (id: string) => {
+    try {
+      const response = await fetch(`/api/drinks/recent?leagueId=${id}`);
+      if (response.ok) {
+        const data = await response.json();
+        if (Array.isArray(data)) setRecentDrinks(data);
+      }
+    } catch (error) {
+      console.error('Error fetching recent drinks:', error);
     }
   };
 
@@ -245,6 +278,42 @@ export default function DashboardPage() {
     playersByTeam[teamName].push(player);
   });
 
+  const drinkEmoji: Record<string, string> = {
+    beer: '\u{1F37A}',
+    wine: '\u{1F378}',
+    shot: '\u{1F943}',
+  };
+
+  const tickerTemplates: Record<string, ((name: string, pts: number, playerTotal: number, teamTotal: number) => string)[]> = {
+    beer: [
+      (name, pts, _pt, teamTotal) => `${name} logs a beer. ${pts} pt earned, team total now ${teamTotal}.`,
+      (name, pts) => `${name} adds a beer to the stat sheet. ${pts} pt.`,
+      (name, _pts, playerTotal) => `${name} with the beer, ${playerTotal} pts on the night.`,
+      (name, pts, _pt, teamTotal) => `${name} records a beer. ${pts} pt, team sits at ${teamTotal}.`,
+      (name, pts, playerTotal) => `${name} checks in with a beer for ${pts} pt. Now at ${playerTotal} total.`,
+    ],
+    wine: [
+      (name, pts, _pt, teamTotal) => `${name} posts ${pts} pts off a wine. Team at ${teamTotal}.`,
+      (name, pts, playerTotal) => `${name} with a wine for ${pts} pts. ${playerTotal} pts on the night.`,
+      (name, pts) => `${name} logs a wine. ${pts} pts recorded.`,
+      (name, pts, _pt, teamTotal) => `${name} puts up ${pts} pts with a wine. Team total ${teamTotal}.`,
+      (name, pts, playerTotal) => `${name} adds a wine to the card. ${pts} pts, now at ${playerTotal}.`,
+    ],
+    shot: [
+      (name, pts, _pt, teamTotal) => `${name} drops a shot for ${pts} pts. Team total rises to ${teamTotal}.`,
+      (name, pts, playerTotal) => `${name} with the shot. ${pts} pts, ${playerTotal} on the night.`,
+      (name, pts) => `${name} fires a shot. ${pts} pts on the board.`,
+      (name, pts, _pt, teamTotal) => `${name} records a shot for ${pts} pts. Team now at ${teamTotal}.`,
+      (name, pts, playerTotal) => `${name} puts away a shot. ${pts} pts, career night at ${playerTotal}.`,
+    ],
+  };
+
+  const getTickerLine = (drink: RecentDrink): string => {
+    const templates = tickerTemplates[drink.drink_type] || tickerTemplates.beer;
+    const template = templates[drink.id % templates.length];
+    return template(drink.player_name, drink.points, drink.player_total, drink.team_total);
+  };
+
   const getDrunkInfo = (drinkCount: number) => {
     const level = drinkCount === 0 ? 0 : drinkCount <= 2 ? 1 : drinkCount <= 5 ? 2 : drinkCount <= 10 ? 3 : 4;
     const status = ['Sober', 'Buzzed', 'Tipsy', 'Drunk', 'Wasted'][level];
@@ -379,6 +448,29 @@ export default function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Ticker Banner */}
+      {recentDrinks.length > 0 && (
+        <div className="bg-espn-darker border-b border-espn-gray overflow-hidden">
+          <div className="flex items-center">
+            <div className="bg-espn-accent px-3 py-1.5 text-white text-xs font-bold uppercase tracking-wider whitespace-nowrap z-10 shrink-0">
+              Latest
+            </div>
+            <div className="overflow-hidden flex-1">
+              <div className="animate-ticker-scroll whitespace-nowrap inline-flex">
+                {[...recentDrinks, ...recentDrinks].map((drink, i) => (
+                  <span key={`${drink.id}-${i}`} className="inline-flex items-center px-4 py-1.5 text-sm">
+                    <span className="mr-1.5">{drinkEmoji[drink.drink_type] || drinkEmoji.beer}</span>
+                    <span className="text-espn-accent font-bold uppercase mr-1.5">{drink.team_name}</span>
+                    <span className="text-gray-300">{getTickerLine(drink)}</span>
+                    <span className="text-espn-gray mx-4">|</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Happy Hour Banner */}
       {happyHour && (

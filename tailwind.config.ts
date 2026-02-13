@@ -63,6 +63,10 @@ const config: Config = {
           '0%, 100%': { opacity: '1', boxShadow: '0 0 15px rgba(255, 165, 0, 0.5)' },
           '50%': { opacity: '0.9', boxShadow: '0 0 30px rgba(255, 165, 0, 0.8)' },
         },
+        'ticker-scroll': {
+          '0%': { transform: 'translateX(0)' },
+          '100%': { transform: 'translateX(-50%)' },
+        },
         'rainbow-cycle': {
           '0%': { filter: 'blur(1.8px) hue-rotate(0deg) saturate(1.6) brightness(0.9)' },
           '16%': { filter: 'blur(1.8px) hue-rotate(60deg) saturate(1.6) brightness(0.9)' },
@@ -83,6 +87,7 @@ const config: Config = {
         'rainbow-cycle': 'rainbow-cycle 6s linear infinite',
         'sway-wasted-rainbow': 'sway-wasted 2s ease-in-out infinite, rainbow-cycle 6s linear infinite',
         'pulse-glow': 'pulse-glow 2s ease-in-out infinite',
+        'ticker-scroll': 'ticker-scroll 30s linear infinite',
       },
     },
   },

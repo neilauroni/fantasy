@@ -385,6 +385,48 @@ export const fileDb = {
       .slice(0, 50);
   },
 
+  async getRecentDrinks(leagueId?: number) {
+    const db = readDB();
+
+    let filteredDrinks = db.drinks;
+    if (leagueId) {
+      const leagueTeamIds = db.teams
+        .filter(t => t.league_id === leagueId)
+        .map(t => t.id);
+      const leaguePlayerIds = db.players
+        .filter(p => leagueTeamIds.includes(p.team_id))
+        .map(p => p.id);
+      filteredDrinks = filteredDrinks.filter(d => leaguePlayerIds.includes(d.player_id));
+    }
+
+    return filteredDrinks
+      .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime())
+      .slice(0, 20)
+      .map(drink => {
+        const player = db.players.find(p => p.id === drink.player_id);
+        const team = player ? db.teams.find(t => t.id === player.team_id) : undefined;
+        const playerDrinks = db.drinks.filter(d => d.player_id === drink.player_id);
+        const playerTotal = playerDrinks.reduce((sum, d) => sum + d.points, 0);
+        const teamPlayerIds = team
+          ? db.players.filter(p => p.team_id === team.id).map(p => p.id)
+          : [];
+        const teamTotal = db.drinks
+          .filter(d => teamPlayerIds.includes(d.player_id))
+          .reduce((sum, d) => sum + d.points, 0);
+
+        return {
+          id: drink.id,
+          player_name: player?.name || 'Unknown',
+          team_name: team?.name || 'Unknown',
+          drink_type: drink.drink_type,
+          points: drink.points,
+          player_total: playerTotal,
+          team_total: teamTotal,
+          timestamp: drink.timestamp,
+        };
+      });
+  },
+
   async deleteDrink(drinkId: number) {
     const db = readDB();
     const drinkIndex = db.drinks.findIndex(d => d.id === drinkId);
