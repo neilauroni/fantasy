@@ -457,15 +457,27 @@ export default function DashboardPage() {
               Latest
             </div>
             <div className="overflow-hidden flex-1">
-              <div className="animate-ticker-scroll whitespace-nowrap inline-flex">
-                {[...recentDrinks, ...recentDrinks].map((drink, i) => (
-                  <span key={`${drink.id}-${i}`} className="inline-flex items-center px-4 py-1.5 text-sm">
-                    <span className="mr-1.5">{drinkEmoji[drink.drink_type] || drinkEmoji.beer}</span>
-                    <span className="text-espn-accent font-bold uppercase mr-1.5">{drink.team_name}</span>
-                    <span className="text-gray-300">{getTickerLine(drink)}</span>
-                    <span className="text-espn-gray mx-4">|</span>
-                  </span>
-                ))}
+              <div className="animate-ticker-scroll whitespace-nowrap flex" style={{ width: 'max-content' }}>
+                <div className="flex shrink-0">
+                  {recentDrinks.map((drink) => (
+                    <span key={`a-${drink.id}`} className="inline-flex items-center px-4 py-1.5 text-sm">
+                      <span className="mr-1.5">{drinkEmoji[drink.drink_type] || drinkEmoji.beer}</span>
+                      <span className="text-espn-accent font-bold uppercase mr-1.5">{drink.team_name}</span>
+                      <span className="text-gray-300">{getTickerLine(drink)}</span>
+                      <span className="text-espn-gray mx-4">|</span>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex shrink-0" aria-hidden="true">
+                  {recentDrinks.map((drink) => (
+                    <span key={`b-${drink.id}`} className="inline-flex items-center px-4 py-1.5 text-sm">
+                      <span className="mr-1.5">{drinkEmoji[drink.drink_type] || drinkEmoji.beer}</span>
+                      <span className="text-espn-accent font-bold uppercase mr-1.5">{drink.team_name}</span>
+                      <span className="text-gray-300">{getTickerLine(drink)}</span>
+                      <span className="text-espn-gray mx-4">|</span>
+                    </span>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
