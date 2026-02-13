@@ -352,9 +352,9 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-espn-darker overflow-hidden">
+    <div className="h-screen bg-espn-darker flex flex-col overflow-hidden">
       {/* Header */}
-      <div className="bg-espn-dark border-b border-espn-gray">
+      <div className="bg-espn-dark border-b border-espn-gray shrink-0" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
         <div className="max-w-6xl mx-auto px-4 py-6">
           <div className="flex items-center justify-between">
             <div>
@@ -451,7 +451,7 @@ export default function DashboardPage() {
 
       {/* Ticker Banner */}
       {recentDrinks.length > 0 && (
-        <div className="bg-espn-darker border-b border-espn-gray overflow-hidden">
+        <div className="bg-espn-darker border-b border-espn-gray overflow-hidden shrink-0">
           <div className="flex items-center">
             <div className="bg-espn-accent px-3 py-1.5 text-white text-xs font-bold uppercase tracking-wider whitespace-nowrap z-10 shrink-0">
               Latest
@@ -474,19 +474,20 @@ export default function DashboardPage() {
 
       {/* Happy Hour Banner */}
       {happyHour && (
-        <div className="animate-pulse-glow bg-gradient-to-r from-yellow-600 via-orange-500 to-yellow-600 text-white text-center py-3 px-4 font-bold shadow-lg">
+        <div className="animate-pulse-glow bg-gradient-to-r from-yellow-600 via-orange-500 to-yellow-600 text-white text-center py-3 px-4 font-bold shadow-lg shrink-0">
           <div className="text-lg">HAPPY HOUR — {happyHour.multiplier}X POINTS</div>
           <div className="text-sm font-medium opacity-90">{formatCountdown(happyHour.remaining_ms)} remaining</div>
         </div>
       )}
 
       <div
-        className={`max-w-6xl mx-auto p-4 ${swayClass}`}
+        className={`flex-1 overflow-y-auto min-h-0 ${swayClass}`}
         style={{
           filter: drunkLevel > 0 && drunkLevel < 4 ? `blur(${blurAmount}px) hue-rotate(${hueRotate}deg) saturate(${saturate}) brightness(${brightness})` : undefined,
           transition: 'filter 1s ease',
         }}
       >
+      <div className="max-w-6xl mx-auto p-4" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
         {/* Stats Header */}
         <div className="grid grid-cols-3 gap-4 mb-6">
           <div className="bg-espn-dark rounded-lg p-4 text-center shadow-lg">
@@ -661,6 +662,7 @@ export default function DashboardPage() {
             Admin
           </button>
         </div>
+      </div>
       </div>
     </div>
   );
