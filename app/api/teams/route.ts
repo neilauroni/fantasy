@@ -3,10 +3,13 @@ import { sql } from '@vercel/postgres';
 import { USE_MOCK_DB } from '@/lib/db-config';
 import { fileDb } from '@/lib/file-db';
 
-export async function GET() {
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const leagueId = searchParams.get('leagueId');
+
   if (USE_MOCK_DB) {
     try {
-      const teams = await fileDb.getTeams();
+      const teams = await fileDb.getTeams(leagueId ? parseInt(leagueId) : undefined);
       return NextResponse.json(teams);
     } catch (error) {
       console.error('Error fetching teams:', error);
@@ -15,19 +18,39 @@ export async function GET() {
   }
 
   try {
-    const result = await sql`
-      SELECT
-        t.id,
-        t.name,
-        t.created_at,
-        CAST(COALESCE(SUM(d.points), 0) AS INTEGER) as total_points,
-        COUNT(DISTINCT p.id) as player_count
-      FROM teams t
-      LEFT JOIN players p ON t.id = p.team_id
-      LEFT JOIN drinks d ON p.id = d.player_id
-      GROUP BY t.id, t.name, t.created_at
-      ORDER BY total_points DESC, t.name ASC
-    `;
+    let result;
+    if (leagueId) {
+      result = await sql`
+        SELECT
+          t.id,
+          t.name,
+          t.league_id,
+          t.created_at,
+          CAST(COALESCE(SUM(d.points), 0) AS INTEGER) as total_points,
+          COUNT(DISTINCT p.id) as player_count
+        FROM teams t
+        LEFT JOIN players p ON t.id = p.team_id
+        LEFT JOIN drinks d ON p.id = d.player_id
+        WHERE t.league_id = ${leagueId}
+        GROUP BY t.id, t.name, t.league_id, t.created_at
+        ORDER BY total_points DESC, t.name ASC
+      `;
+    } else {
+      result = await sql`
+        SELECT
+          t.id,
+          t.name,
+          t.league_id,
+          t.created_at,
+          CAST(COALESCE(SUM(d.points), 0) AS INTEGER) as total_points,
+          COUNT(DISTINCT p.id) as player_count
+        FROM teams t
+        LEFT JOIN players p ON t.id = p.team_id
+        LEFT JOIN drinks d ON p.id = d.player_id
+        GROUP BY t.id, t.name, t.league_id, t.created_at
+        ORDER BY total_points DESC, t.name ASC
+      `;
+    }
 
     // Ensure numeric types are properly converted (Postgres may return strings)
     const teams = result.rows.map(team => ({
@@ -45,24 +68,43 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const { name, players } = await request.json();
+    const { name, players, league_id } = await request.json();
 
-    if (!name || !players || !Array.isArray(players) || players.length < 2) {
+    if (!name || !players || !Array.isArray(players) || players.length < 1) {
       return NextResponse.json(
-        { error: 'Team name and at least 2 players required' },
+        { error: 'Team name and at least 1 player required' },
+        { status: 400 }
+      );
+    }
+
+    if (!league_id) {
+      return NextResponse.json(
+        { error: 'League ID is required' },
         { status: 400 }
       );
     }
 
     if (USE_MOCK_DB) {
-      const team = await fileDb.createTeam(name, players);
-      return NextResponse.json(team, { status: 201 });
+      const playerData = players.map((p: any) => ({ name: String(p), phone_number: '' }));
+      const result = await fileDb.createTeam(name, playerData, league_id);
+      if ('error' in result) {
+        return NextResponse.json({ error: result.error }, { status: 400 });
+      }
+      return NextResponse.json(result, { status: 201 });
+    }
+
+    // Check for duplicate player names
+    for (const playerName of players) {
+      const existing = await sql`SELECT id FROM players WHERE LOWER(name) = LOWER(${playerName}) LIMIT 1`;
+      if (existing.rows.length > 0) {
+        return NextResponse.json({ error: `Player name "${playerName}" is already taken` }, { status: 400 });
+      }
     }
 
     const teamResult = await sql`
-      INSERT INTO teams (name)
-      VALUES (${name})
-      RETURNING id, name, created_at
+      INSERT INTO teams (name, league_id)
+      VALUES (${name}, ${league_id})
+      RETURNING id, name, league_id, created_at
     `;
 
     const team = teamResult.rows[0];

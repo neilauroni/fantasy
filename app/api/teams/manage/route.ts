@@ -18,9 +18,15 @@ export async function POST(request: Request) {
     if (USE_MOCK_DB) {
       const result = await fileDb.addPlayerToTeam(parseInt(teamId), playerName);
       if (!result.success) {
-        return NextResponse.json({ error: result.error }, { status: 404 });
+        return NextResponse.json({ error: result.error }, { status: 400 });
       }
       return NextResponse.json(result.player, { status: 201 });
+    }
+
+    // Check for duplicate player name
+    const existing = await sql`SELECT id FROM players WHERE LOWER(name) = LOWER(${playerName}) LIMIT 1`;
+    if (existing.rows.length > 0) {
+      return NextResponse.json({ error: `Player name "${playerName}" is already taken` }, { status: 400 });
     }
 
     const playerResult = await sql`

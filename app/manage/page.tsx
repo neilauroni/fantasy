@@ -26,16 +26,24 @@ export default function ManagePage() {
   const [newPlayerName, setNewPlayerName] = useState('');
   const [editingTeamId, setEditingTeamId] = useState<number | null>(null);
   const [editingTeamName, setEditingTeamName] = useState('');
+  const [leagueId, setLeagueId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const savedLeagueId = localStorage.getItem('leagueId');
+    setLeagueId(savedLeagueId);
+  }, []);
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [leagueId]);
 
   const fetchData = async () => {
     try {
+      const savedLeagueId = localStorage.getItem('leagueId');
+      const leagueParam = savedLeagueId ? `?leagueId=${savedLeagueId}` : '';
       const [teamsRes, playersRes] = await Promise.all([
-        fetch('/api/teams'),
-        fetch('/api/players'),
+        fetch(`/api/teams${leagueParam}`),
+        fetch(`/api/players${leagueParam}`),
       ]);
       setTeams(await teamsRes.json());
       setPlayers(await playersRes.json());
@@ -217,7 +225,7 @@ export default function ManagePage() {
                     <div>
                       <div className="text-white font-bold">{team.name}</div>
                       <div className="text-gray-400 text-sm">
-                        ID: {team.id} • {team.total_points} points
+                        ID: {team.id} &bull; {team.total_points} points
                       </div>
                     </div>
                     <button
@@ -248,7 +256,7 @@ export default function ManagePage() {
                 <div>
                   <div className="text-white font-bold">{player.name}</div>
                   <div className="text-gray-400 text-sm">
-                    Team: {player.team_name} • {player.total_points} points • {player.drink_count} drinks
+                    Team: {player.team_name} &bull; {player.total_points} points &bull; {player.drink_count} drinks
                   </div>
                 </div>
                 <div className="flex space-x-2">

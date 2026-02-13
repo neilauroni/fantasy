@@ -20,9 +20,9 @@ export async function POST(request: Request) {
       shot: 3,
     };
 
-    const points = pointsMap[drink_type];
+    const basePoints = pointsMap[drink_type];
 
-    if (!points) {
+    if (!basePoints) {
       return NextResponse.json(
         { error: 'Invalid drink type. Must be beer, wine, or shot' },
         { status: 400 }
@@ -30,13 +30,25 @@ export async function POST(request: Request) {
     }
 
     if (USE_MOCK_DB) {
+      // Check for active happy hour event to apply multiplier
+      let points = basePoints;
+      let multiplier = 1;
+      const leagueId = await fileDb.getPlayerLeagueId(parseInt(player_id));
+      if (leagueId) {
+        const activeEvent = await fileDb.getActiveEvent(leagueId);
+        if (activeEvent) {
+          multiplier = activeEvent.multiplier;
+          points = basePoints * multiplier;
+        }
+      }
+
       const drink = await fileDb.addDrink(parseInt(player_id), drink_type, points);
-      return NextResponse.json(drink, { status: 201 });
+      return NextResponse.json({ ...drink, multiplier }, { status: 201 });
     }
 
     const result = await sql`
       INSERT INTO drinks (player_id, drink_type, points)
-      VALUES (${player_id}, ${drink_type}, ${points})
+      VALUES (${player_id}, ${drink_type}, ${basePoints})
       RETURNING id, player_id, drink_type, points, timestamp
     `;
 

@@ -24,13 +24,14 @@ export async function GET(
         p.name,
         p.team_id,
         t.name as team_name,
+        t.league_id,
         COALESCE(SUM(d.points), 0) as total_points,
         COUNT(d.id) as drink_count
       FROM players p
       JOIN teams t ON p.team_id = t.id
       LEFT JOIN drinks d ON p.id = d.player_id
       WHERE p.id = ${id}
-      GROUP BY p.id, p.name, p.team_id, t.name
+      GROUP BY p.id, p.name, p.team_id, t.name, t.league_id
     `;
 
     if (playerResult.rows.length === 0) {

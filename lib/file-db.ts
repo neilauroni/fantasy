@@ -6,9 +6,18 @@ import path from 'path';
 
 const DB_FILE = path.join(process.cwd(), 'data', 'db.json');
 
+export interface League {
+  id: number;
+  name: string;
+  invite_code: string;
+  created_at: Date;
+  next_happy_hour: Date | null;
+}
+
 export interface Team {
   id: number;
   name: string;
+  league_id: number;
   created_at: Date;
 }
 
@@ -16,6 +25,15 @@ export interface Player {
   id: number;
   name: string;
   team_id: number;
+  phone_number: string;
+}
+
+export interface Event {
+  id: number;
+  league_id: number;
+  started_at: Date;
+  duration_ms: number;
+  multiplier: number;
 }
 
 export interface Drink {
@@ -27,14 +45,27 @@ export interface Drink {
 }
 
 interface DBData {
+  leagues: League[];
   teams: Team[];
   players: Player[];
   drinks: Drink[];
+  events: Event[];
   counters: {
+    leagueId: number;
     teamId: number;
     playerId: number;
     drinkId: number;
+    eventId: number;
   };
+}
+
+function generateInviteCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return code;
 }
 
 // Initialize DB file if it doesn't exist
@@ -47,13 +78,17 @@ function initDBFile() {
 
   if (!fs.existsSync(DB_FILE)) {
     const initialData: DBData = {
+      leagues: [],
       teams: [],
       players: [],
       drinks: [],
+      events: [],
       counters: {
+        leagueId: 1,
         teamId: 1,
         playerId: 1,
         drinkId: 1,
+        eventId: 1,
       },
     };
     fs.writeFileSync(DB_FILE, JSON.stringify(initialData, null, 2));
@@ -66,7 +101,58 @@ function readDB(): DBData {
   const data = fs.readFileSync(DB_FILE, 'utf-8');
   const parsed = JSON.parse(data);
 
+  // Migrate old data: add leagues array and counter if missing
+  if (!parsed.leagues) {
+    parsed.leagues = [];
+    parsed.counters.leagueId = 1;
+
+    // If there are existing teams without league_id, create a default league
+    if (parsed.teams.length > 0) {
+      const defaultLeague: League = {
+        id: parsed.counters.leagueId++,
+        name: 'Default League',
+        invite_code: generateInviteCode(),
+        created_at: new Date(),
+        next_happy_hour: null,
+      };
+      parsed.leagues.push(defaultLeague);
+
+      // Assign all existing teams to the default league
+      parsed.teams = parsed.teams.map((t: any) => ({
+        ...t,
+        league_id: t.league_id || defaultLeague.id,
+      }));
+    }
+
+    // Save migration
+    fs.writeFileSync(DB_FILE, JSON.stringify(parsed, null, 2));
+  }
+
+  // Migrate: add events array if missing
+  if (!parsed.events) {
+    parsed.events = [];
+    parsed.counters.eventId = 1;
+  }
+
+  // Migrate: add next_happy_hour to leagues if missing
+  parsed.leagues = (parsed.leagues || []).map((l: any) => ({
+    ...l,
+    next_happy_hour: l.next_happy_hour || null,
+  }));
+
+  // Migrate: add phone_number to players if missing
+  parsed.players = parsed.players.map((p: any) => ({
+    ...p,
+    phone_number: p.phone_number || '',
+  }));
+
   // Convert date strings back to Date objects
+  parsed.leagues = parsed.leagues.map((l: any) => ({
+    ...l,
+    created_at: new Date(l.created_at),
+    next_happy_hour: l.next_happy_hour ? new Date(l.next_happy_hour) : null,
+  }));
+
   parsed.teams = parsed.teams.map((t: any) => ({
     ...t,
     created_at: new Date(t.created_at),
@@ -75,6 +161,11 @@ function readDB(): DBData {
   parsed.drinks = parsed.drinks.map((d: any) => ({
     ...d,
     timestamp: new Date(d.timestamp),
+  }));
+
+  parsed.events = (parsed.events || []).map((e: any) => ({
+    ...e,
+    started_at: new Date(e.started_at),
   }));
 
   return parsed;
@@ -86,11 +177,75 @@ function writeDB(data: DBData) {
 }
 
 export const fileDb = {
-  // Teams
-  async getTeams() {
+  // Leagues
+  async getLeagues() {
+    const db = readDB();
+    return db.leagues.map(league => {
+      const leagueTeams = db.teams.filter(t => t.league_id === league.id);
+      const teamCount = leagueTeams.length;
+      const playerCount = db.players.filter(p =>
+        leagueTeams.some(t => t.id === p.team_id)
+      ).length;
+      return { ...league, team_count: teamCount, player_count: playerCount };
+    });
+  },
+
+  async createLeague(name: string) {
     const db = readDB();
 
-    const teamsWithPoints = db.teams.map(team => {
+    let invite_code = generateInviteCode();
+    // Ensure uniqueness
+    while (db.leagues.some(l => l.invite_code === invite_code)) {
+      invite_code = generateInviteCode();
+    }
+
+    // First happy hour comes 10-20 minutes after league creation
+    const firstHappyHourDelay = (10 + Math.random() * 10) * 60 * 1000;
+    const league: League = {
+      id: db.counters.leagueId++,
+      name,
+      invite_code,
+      created_at: new Date(),
+      next_happy_hour: new Date(Date.now() + firstHappyHourDelay),
+    };
+    db.leagues.push(league);
+    writeDB(db);
+    return league;
+  },
+
+  async getLeague(id: number) {
+    const db = readDB();
+    const league = db.leagues.find(l => l.id === id);
+    if (!league) return null;
+
+    const leagueTeams = db.teams.filter(t => t.league_id === id);
+    const teamsWithPoints = leagueTeams.map(team => {
+      const teamPlayers = db.players.filter(p => p.team_id === team.id);
+      const teamPlayerIds = teamPlayers.map(p => p.id);
+      const teamDrinks = db.drinks.filter(d => teamPlayerIds.includes(d.player_id));
+      const total_points = teamDrinks.reduce((sum, d) => sum + d.points, 0);
+      return { ...team, total_points, player_count: teamPlayers.length };
+    }).sort((a, b) => b.total_points - a.total_points);
+
+    return { ...league, teams: teamsWithPoints };
+  },
+
+  async joinLeague(inviteCode: string) {
+    const db = readDB();
+    const league = db.leagues.find(l => l.invite_code === inviteCode.toUpperCase());
+    return league || null;
+  },
+
+  // Teams
+  async getTeams(leagueId?: number) {
+    const db = readDB();
+
+    let filteredTeams = db.teams;
+    if (leagueId) {
+      filteredTeams = filteredTeams.filter(t => t.league_id === leagueId);
+    }
+
+    const teamsWithPoints = filteredTeams.map(team => {
       const teamPlayers = db.players.filter(p => p.team_id === team.id);
       const teamPlayerIds = teamPlayers.map(p => p.id);
       const teamDrinks = db.drinks.filter(d => teamPlayerIds.includes(d.player_id));
@@ -106,21 +261,31 @@ export const fileDb = {
     return teamsWithPoints;
   },
 
-  async createTeam(name: string, playerNames: string[]) {
+  async createTeam(name: string, playerData: { name: string; phone_number: string }[], leagueId: number) {
     const db = readDB();
+
+    // Check for duplicate player names
+    for (const p of playerData) {
+      const existing = db.players.find(ep => ep.name.toLowerCase() === p.name.toLowerCase());
+      if (existing) {
+        return { error: `Player name "${p.name}" is already taken` };
+      }
+    }
 
     const team: Team = {
       id: db.counters.teamId++,
       name,
+      league_id: leagueId,
       created_at: new Date(),
     };
     db.teams.push(team);
 
-    for (const playerName of playerNames) {
+    for (const p of playerData) {
       db.players.push({
         id: db.counters.playerId++,
-        name: playerName,
+        name: p.name,
         team_id: team.id,
+        phone_number: p.phone_number,
       });
     }
 
@@ -150,16 +315,27 @@ export const fileDb = {
   },
 
   // Players
-  async getPlayers() {
+  async getPlayers(leagueId?: number) {
     const db = readDB();
 
-    return db.players.map(player => {
+    let filteredPlayers = db.players;
+    if (leagueId) {
+      const leagueTeamIds = db.teams
+        .filter(t => t.league_id === leagueId)
+        .map(t => t.id);
+      filteredPlayers = filteredPlayers.filter(p => leagueTeamIds.includes(p.team_id));
+    }
+
+    return filteredPlayers.map(player => {
       const team = db.teams.find(t => t.id === player.team_id);
+      const league = team ? db.leagues.find(l => l.id === team.league_id) : undefined;
       const playerDrinks = db.drinks.filter(d => d.player_id === player.id);
 
       return {
         ...player,
         team_name: team?.name || 'Unknown',
+        league_id: team?.league_id,
+        league_name: league?.name || 'Unknown',
         total_points: playerDrinks.reduce((sum, d) => sum + d.points, 0),
         drink_count: playerDrinks.length,
       };
@@ -177,6 +353,7 @@ export const fileDb = {
     return {
       ...player,
       team_name: team?.name || 'Unknown',
+      league_id: team?.league_id,
       total_points: playerDrinks.reduce((sum, d) => sum + d.points, 0),
       drink_count: playerDrinks.length,
     };
@@ -247,7 +424,7 @@ export const fileDb = {
     return { success: true };
   },
 
-  async addPlayerToTeam(teamId: number, playerName: string) {
+  async addPlayerToTeam(teamId: number, playerName: string, phoneNumber: string = '') {
     const db = readDB();
     const team = db.teams.find(t => t.id === teamId);
 
@@ -255,10 +432,17 @@ export const fileDb = {
       return { success: false, error: 'Team not found' };
     }
 
+    // Check for duplicate player name
+    const existing = db.players.find(p => p.name.toLowerCase() === playerName.toLowerCase());
+    if (existing) {
+      return { success: false, error: `Player name "${playerName}" is already taken` };
+    }
+
     const player: Player = {
       id: db.counters.playerId++,
       name: playerName,
       team_id: teamId,
+      phone_number: phoneNumber,
     };
 
     db.players.push(player);
@@ -299,6 +483,43 @@ export const fileDb = {
     return { success: true };
   },
 
+  async deleteLeague(leagueId: number) {
+    const db = readDB();
+    const leagueIndex = db.leagues.findIndex(l => l.id === leagueId);
+
+    if (leagueIndex === -1) {
+      return { success: false, error: 'League not found' };
+    }
+
+    // Get all teams in this league
+    const leagueTeamIds = db.teams
+      .filter(t => t.league_id === leagueId)
+      .map(t => t.id);
+
+    // Get all players on those teams
+    const leaguePlayerIds = db.players
+      .filter(p => leagueTeamIds.includes(p.team_id))
+      .map(p => p.id);
+
+    // Delete all drinks for players in this league
+    db.drinks = db.drinks.filter(d => !leaguePlayerIds.includes(d.player_id));
+
+    // Delete all players in this league
+    db.players = db.players.filter(p => !leagueTeamIds.includes(p.team_id));
+
+    // Delete all teams in this league
+    db.teams = db.teams.filter(t => t.league_id !== leagueId);
+
+    // Delete all events for this league
+    db.events = db.events.filter(e => e.league_id !== leagueId);
+
+    // Delete the league
+    db.leagues.splice(leagueIndex, 1);
+
+    writeDB(db);
+    return { success: true };
+  },
+
   async updateTeamName(teamId: number, newName: string) {
     const db = readDB();
     const team = db.teams.find(t => t.id === teamId);
@@ -310,6 +531,60 @@ export const fileDb = {
     team.name = newName;
     writeDB(db);
     return { success: true };
+  },
+
+  // Events
+  async getActiveEvent(leagueId: number) {
+    const db = readDB();
+    const now = new Date();
+    return db.events.find(e =>
+      e.league_id === leagueId &&
+      now.getTime() < new Date(e.started_at).getTime() + e.duration_ms
+    ) || null;
+  },
+
+  async createEvent(leagueId: number, durationMs: number = 600000, multiplier: number = 2) {
+    const db = readDB();
+    const event: Event = {
+      id: db.counters.eventId++,
+      league_id: leagueId,
+      started_at: new Date(),
+      duration_ms: durationMs,
+      multiplier,
+    };
+    db.events.push(event);
+
+    // Set next happy hour to 45-60 minutes after this one ends
+    const nextDelay = (45 + Math.random() * 15) * 60 * 1000;
+    const league = db.leagues.find(l => l.id === leagueId);
+    if (league) {
+      league.next_happy_hour = new Date(Date.now() + durationMs + nextDelay);
+    }
+
+    writeDB(db);
+    return event;
+  },
+
+  async getLeagueNextHappyHour(leagueId: number) {
+    const db = readDB();
+    const league = db.leagues.find(l => l.id === leagueId);
+    return league?.next_happy_hour || null;
+  },
+
+  async getPlayersInLeague(leagueId: number) {
+    const db = readDB();
+    const leagueTeamIds = db.teams
+      .filter(t => t.league_id === leagueId)
+      .map(t => t.id);
+    return db.players.filter(p => leagueTeamIds.includes(p.team_id));
+  },
+
+  async getPlayerLeagueId(playerId: number) {
+    const db = readDB();
+    const player = db.players.find(p => p.id === playerId);
+    if (!player) return null;
+    const team = db.teams.find(t => t.id === player.team_id);
+    return team?.league_id || null;
   },
 
   // Initialize
