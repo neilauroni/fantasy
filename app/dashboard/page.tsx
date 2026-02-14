@@ -60,6 +60,10 @@ export default function DashboardPage() {
 
   // Ticker state
   const [recentDrinks, setRecentDrinks] = useState<RecentDrink[]>([]);
+  const tickerRef = useRef<HTMLDivElement>(null);
+  const firstCopyRef = useRef<HTMLDivElement>(null);
+  const tickerPositionRef = useRef(0);
+  const tickerAnimationRef = useRef<number | null>(null);
 
   // Happy Hour state
   const [happyHour, setHappyHour] = useState<HappyHourEvent | null>(null);
@@ -97,6 +101,40 @@ export default function DashboardPage() {
     const interval = setInterval(() => fetchRecentDrinks(leagueId), 10000);
     return () => clearInterval(interval);
   }, [leagueId]);
+
+  // JS-based ticker scroll — persists position across re-renders
+  useEffect(() => {
+    const speed = 50; // pixels per second
+    let lastTime = performance.now();
+
+    const animate = (time: number) => {
+      const delta = (time - lastTime) / 1000;
+      lastTime = time;
+
+      tickerPositionRef.current -= speed * delta;
+
+      if (firstCopyRef.current) {
+        const w = firstCopyRef.current.offsetWidth;
+        if (w > 0 && Math.abs(tickerPositionRef.current) >= w) {
+          tickerPositionRef.current += w;
+        }
+      }
+
+      if (tickerRef.current) {
+        tickerRef.current.style.transform = `translateX(${tickerPositionRef.current}px)`;
+      }
+
+      tickerAnimationRef.current = requestAnimationFrame(animate);
+    };
+
+    tickerAnimationRef.current = requestAnimationFrame(animate);
+
+    return () => {
+      if (tickerAnimationRef.current) {
+        cancelAnimationFrame(tickerAnimationRef.current);
+      }
+    };
+  }, []);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -138,7 +176,13 @@ export default function DashboardPage() {
       const response = await fetch(`/api/drinks/recent?leagueId=${id}`);
       if (response.ok) {
         const data = await response.json();
-        if (Array.isArray(data)) setRecentDrinks(data);
+        if (Array.isArray(data)) {
+          setRecentDrinks(prev => {
+            const prevKey = prev.map(d => `${d.id}:${d.player_total}:${d.team_total}`).join(',');
+            const newKey = data.map((d: RecentDrink) => `${d.id}:${d.player_total}:${d.team_total}`).join(',');
+            return prevKey === newKey ? prev : data;
+          });
+        }
       }
     } catch (error) {
       console.error('Error fetching recent drinks:', error);
@@ -315,7 +359,7 @@ export default function DashboardPage() {
   };
 
   const getDrunkInfo = (drinkCount: number) => {
-    const level = drinkCount === 0 ? 0 : drinkCount <= 2 ? 1 : drinkCount <= 5 ? 2 : drinkCount <= 10 ? 3 : 4;
+    const level = drinkCount === 0 ? 0 : drinkCount <= 4 ? 1 : drinkCount <= 9 ? 2 : drinkCount <= 17 ? 3 : 4;
     const status = ['Sober', 'Buzzed', 'Tipsy', 'Drunk', 'Wasted'][level];
     const badgeClass = [
       '',
@@ -332,9 +376,9 @@ export default function DashboardPage() {
   const currentPlayer = leaguePlayers.find(p => p.id.toString() === currentPlayerId);
   const currentDrinkCount = currentPlayer ? Number(currentPlayer.drink_count) || 0 : 0;
   const drunkLevel = currentDrinkCount === 0 ? 0
-    : currentDrinkCount <= 2 ? 1
-    : currentDrinkCount <= 5 ? 2
-    : currentDrinkCount <= 10 ? 3
+    : currentDrinkCount <= 4 ? 1
+    : currentDrinkCount <= 9 ? 2
+    : currentDrinkCount <= 17 ? 3
     : 4;
   const drunkStatus = ['Sober', 'Buzzed', 'Tipsy', 'Drunk', 'Wasted'][drunkLevel];
   const swayClass = ['', 'animate-sway-buzzed', 'animate-sway-tipsy', 'animate-sway-drunk', 'animate-sway-wasted-rainbow'][drunkLevel];
@@ -457,8 +501,8 @@ export default function DashboardPage() {
               Latest
             </div>
             <div className="overflow-hidden flex-1">
-              <div className="animate-ticker-scroll whitespace-nowrap flex" style={{ width: 'max-content' }}>
-                <div className="flex shrink-0">
+              <div ref={tickerRef} className="whitespace-nowrap flex will-change-transform" style={{ width: 'max-content' }}>
+                <div ref={firstCopyRef} className="flex shrink-0">
                   {recentDrinks.map((drink) => (
                     <span key={`a-${drink.id}`} className="inline-flex items-center px-4 py-1.5 text-sm">
                       <span className="mr-1.5">{drinkEmoji[drink.drink_type] || drinkEmoji.beer}</span>

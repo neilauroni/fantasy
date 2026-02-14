@@ -241,9 +241,9 @@ export default function ScorePage() {
   // Drunk level effects based on drink count
   const totalDrinks = stats?.drink_count || 0;
   const drunkLevel = totalDrinks === 0 ? 0
-    : totalDrinks <= 2 ? 1
-    : totalDrinks <= 5 ? 2
-    : totalDrinks <= 10 ? 3
+    : totalDrinks <= 4 ? 1
+    : totalDrinks <= 9 ? 2
+    : totalDrinks <= 17 ? 3
     : 4;
   const drunkStatus = ['Sober', 'Buzzed', 'Tipsy', 'Drunk', 'Wasted'][drunkLevel];
   const drunkColor = ['text-gray-400', 'text-green-400', 'text-yellow-400', 'text-orange-400', 'text-red-400'][drunkLevel];
