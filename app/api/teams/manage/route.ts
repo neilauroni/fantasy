@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { sql } from '@vercel/postgres';
 import { USE_MOCK_DB } from '@/lib/db-config';
 import { fileDb } from '@/lib/file-db';
+import { getServerSession } from '@/lib/auth';
 
 // Add player to team
 export async function POST(request: Request) {
@@ -16,9 +17,15 @@ export async function POST(request: Request) {
     }
 
     if (USE_MOCK_DB) {
-      const result = await fileDb.addPlayerToTeam(parseInt(teamId), playerName);
+      const auth = await getServerSession();
+      const accountId = auth?.session.accountId ?? null;
+      const result = await fileDb.addPlayerToTeam(parseInt(teamId), playerName, '', accountId);
       if (!result.success) {
         return NextResponse.json({ error: result.error }, { status: 400 });
+      }
+      // Link session to the newly joined player
+      if (auth && result.player) {
+        await fileDb.updateSessionPlayer(auth.token, result.player.id);
       }
       return NextResponse.json(result.player, { status: 201 });
     }

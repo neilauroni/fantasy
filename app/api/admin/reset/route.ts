@@ -44,15 +44,19 @@ export async function POST(request: Request) {
       });
     }
 
-    // Reset Postgres database
+    // Reset Postgres database (order matters due to foreign keys)
+    await sql`DELETE FROM events`;
     await sql`DELETE FROM drinks`;
     await sql`DELETE FROM players`;
     await sql`DELETE FROM teams`;
+    await sql`DELETE FROM leagues`;
 
     // Reset sequences (auto-increment IDs)
-    await sql`ALTER SEQUENCE teams_id_seq RESTART WITH 1`;
-    await sql`ALTER SEQUENCE players_id_seq RESTART WITH 1`;
+    await sql`ALTER SEQUENCE events_id_seq RESTART WITH 1`;
     await sql`ALTER SEQUENCE drinks_id_seq RESTART WITH 1`;
+    await sql`ALTER SEQUENCE players_id_seq RESTART WITH 1`;
+    await sql`ALTER SEQUENCE teams_id_seq RESTART WITH 1`;
+    await sql`ALTER SEQUENCE leagues_id_seq RESTART WITH 1`;
 
     return NextResponse.json({
       message: 'Postgres database reset successfully',

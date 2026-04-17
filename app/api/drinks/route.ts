@@ -46,13 +46,37 @@ export async function POST(request: Request) {
       return NextResponse.json({ ...drink, multiplier }, { status: 201 });
     }
 
+    // Check for active happy hour event in the player's league
+    let points = basePoints;
+    let multiplier = 1;
+
+    const playerResult = await sql`
+      SELECT t.league_id FROM players p
+      JOIN teams t ON p.team_id = t.id
+      WHERE p.id = ${player_id}
+    `;
+
+    if (playerResult.rows.length > 0 && playerResult.rows[0].league_id) {
+      const leagueId = playerResult.rows[0].league_id;
+      const eventResult = await sql`
+        SELECT multiplier FROM events
+        WHERE league_id = ${leagueId}
+          AND started_at + (duration_ms || ' milliseconds')::interval > NOW()
+        LIMIT 1
+      `;
+      if (eventResult.rows.length > 0) {
+        multiplier = eventResult.rows[0].multiplier;
+        points = basePoints * multiplier;
+      }
+    }
+
     const result = await sql`
       INSERT INTO drinks (player_id, drink_type, points)
-      VALUES (${player_id}, ${drink_type}, ${basePoints})
+      VALUES (${player_id}, ${drink_type}, ${points})
       RETURNING id, player_id, drink_type, points, timestamp
     `;
 
-    return NextResponse.json(result.rows[0], { status: 201 });
+    return NextResponse.json({ ...result.rows[0], multiplier }, { status: 201 });
   } catch (error) {
     console.error('Error adding drink:', error);
     return NextResponse.json({ error: 'Failed to add drink' }, { status: 500 });

@@ -52,11 +52,13 @@ export default function DashboardPage() {
   const [leagueId, setLeagueId] = useState<string | null>(null);
   const [leagueInfo, setLeagueInfo] = useState<LeagueInfo | null>(null);
 
-  // Player switcher state
-  const [currentPlayerName, setCurrentPlayerName] = useState<string | null>(null);
-  const [leaguePlayers, setLeaguePlayers] = useState<Player[]>([]);
-  const [showPlayerSwitcher, setShowPlayerSwitcher] = useState(false);
-  const switcherRef = useRef<HTMLDivElement>(null);
+  // Session player state
+  const [sessionPlayer, setSessionPlayer] = useState<any | null>(null);
+  const [showUserMenu, setShowUserMenu] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  // Unassigned players
+  const [unassignedPlayers, setUnassignedPlayers] = useState<Player[]>([]);
 
   // Ticker state
   const [recentDrinks, setRecentDrinks] = useState<RecentDrink[]>([]);
@@ -71,28 +73,39 @@ export default function DashboardPage() {
   const countdownInterval = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
-    const savedLeagueId = localStorage.getItem('leagueId');
-    const savedPlayerName = localStorage.getItem('playerName');
-    setLeagueId(savedLeagueId);
-    setCurrentPlayerName(savedPlayerName);
-
-    if (savedLeagueId) {
-      fetchLeagueInfo(savedLeagueId);
-      fetchLeaguePlayers(savedLeagueId);
-      fetchRecentDrinks(savedLeagueId);
-      checkHappyHour(savedLeagueId);
-      happyHourInterval.current = setInterval(() => checkHappyHour(savedLeagueId), 10000);
-    }
+    fetch('/api/auth/me')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (!data?.player) {
+          router.push('/');
+          return;
+        }
+        const lid = data.player.league_id?.toString() || null;
+        setLeagueId(lid);
+        setSessionPlayer(data.player);
+        if (lid) {
+          fetchLeagueInfo(lid);
+          fetchRecentDrinks(lid);
+          fetchUnassignedPlayers(lid);
+          checkHappyHour(lid);
+          happyHourInterval.current = setInterval(() => checkHappyHour(lid), 10000);
+        }
+      })
+      .catch(() => router.push('/'));
 
     return () => {
       if (happyHourInterval.current) clearInterval(happyHourInterval.current);
       if (countdownInterval.current) clearInterval(countdownInterval.current);
     };
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     fetchTeams();
-    const interval = setInterval(fetchTeams, 5000);
+    if (leagueId) fetchUnassignedPlayers(leagueId);
+    const interval = setInterval(() => {
+      fetchTeams();
+      if (leagueId) fetchUnassignedPlayers(leagueId);
+    }, 5000);
     return () => clearInterval(interval);
   }, [leagueId]);
 
@@ -139,8 +152,8 @@ export default function DashboardPage() {
   // Close dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (switcherRef.current && !switcherRef.current.contains(event.target as Node)) {
-        setShowPlayerSwitcher(false);
+      if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
+        setShowUserMenu(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -159,15 +172,17 @@ export default function DashboardPage() {
     }
   };
 
-  const fetchLeaguePlayers = async (id: string) => {
+  const fetchUnassignedPlayers = async (id: string) => {
     try {
       const response = await fetch(`/api/players?leagueId=${id}`);
       if (response.ok) {
         const data = await response.json();
-        if (Array.isArray(data)) setLeaguePlayers(data);
+        if (Array.isArray(data)) {
+          setUnassignedPlayers(data.filter((p: any) => p.team_id === null));
+        }
       }
     } catch (error) {
-      console.error('Error fetching league players:', error);
+      console.error('Error fetching unassigned players:', error);
     }
   };
 
@@ -225,8 +240,7 @@ export default function DashboardPage() {
 
   const fetchTeams = async () => {
     try {
-      const savedLeagueId = localStorage.getItem('leagueId');
-      const url = savedLeagueId ? `/api/teams?leagueId=${savedLeagueId}` : '/api/teams';
+      const url = leagueId ? `/api/teams?leagueId=${leagueId}` : '/api/teams';
       const response = await fetch(url);
       const data = await response.json();
       if (!Array.isArray(data)) return;
@@ -243,20 +257,9 @@ export default function DashboardPage() {
     }
   };
 
-  const switchPlayer = (player: Player) => {
-    localStorage.setItem('playerName', player.name);
-    localStorage.setItem('playerId', player.id.toString());
-    localStorage.setItem('teamId', player.team_id.toString());
-    setCurrentPlayerName(player.name);
-    setShowPlayerSwitcher(false);
-  };
-
-  const signOut = () => {
-    localStorage.removeItem('playerName');
-    localStorage.removeItem('playerId');
-    localStorage.removeItem('teamId');
-    localStorage.removeItem('leagueId');
-    router.push('/signup');
+  const signOut = async () => {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    router.push('/');
   };
 
   const toggleTeam = async (teamId: number) => {
@@ -292,9 +295,6 @@ export default function DashboardPage() {
 
       if (response.ok) {
         await fetchTeams();
-        if (leagueId) {
-          fetchLeaguePlayers(leagueId);
-        }
       }
     } catch (error) {
       console.error('Error deleting team:', error);
@@ -311,16 +311,6 @@ export default function DashboardPage() {
     'bg-indigo-600',
     'bg-orange-600',
   ];
-
-  // Group players by team for the switcher dropdown
-  const playersByTeam: Record<string, Player[]> = {};
-  leaguePlayers.forEach(player => {
-    const teamName = player.team_name || 'Unknown';
-    if (!playersByTeam[teamName]) {
-      playersByTeam[teamName] = [];
-    }
-    playersByTeam[teamName].push(player);
-  });
 
   const drinkEmoji: Record<string, string> = {
     beer: '\u{1F37A}',
@@ -372,9 +362,7 @@ export default function DashboardPage() {
   };
 
   // Drunk level effects based on current player's drink count
-  const currentPlayerId = typeof window !== 'undefined' ? localStorage.getItem('playerId') : null;
-  const currentPlayer = leaguePlayers.find(p => p.id.toString() === currentPlayerId);
-  const currentDrinkCount = currentPlayer ? Number(currentPlayer.drink_count) || 0 : 0;
+  const currentDrinkCount = sessionPlayer ? Number(sessionPlayer.drink_count) || 0 : 0;
   const drunkLevel = currentDrinkCount === 0 ? 0
     : currentDrinkCount <= 4 ? 1
     : currentDrinkCount <= 9 ? 2
@@ -415,17 +403,17 @@ export default function DashboardPage() {
               )}
             </div>
 
-            {/* Player Switcher */}
-            {currentPlayerName && (
-              <div className="relative" ref={switcherRef}>
+            {/* User Menu */}
+            {sessionPlayer && (
+              <div className="relative" ref={userMenuRef}>
                 <button
-                  onClick={() => setShowPlayerSwitcher(!showPlayerSwitcher)}
+                  onClick={() => setShowUserMenu(!showUserMenu)}
                   className="flex items-center space-x-2 bg-espn-gray hover:bg-espn-lightgray px-4 py-2 rounded-lg transition-colors"
                 >
                   <div className="w-8 h-8 bg-espn-accent rounded-full flex items-center justify-center text-white text-sm font-bold">
-                    {currentPlayerName.charAt(0).toUpperCase()}
+                    {sessionPlayer.name.charAt(0).toUpperCase()}
                   </div>
-                  <span className="text-white font-medium text-sm">{currentPlayerName}</span>
+                  <span className="text-white font-medium text-sm">{sessionPlayer.name}</span>
                   {drunkLevel > 0 && (
                     <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${
                       drunkLevel === 1 ? 'text-green-400 bg-green-900/30' :
@@ -437,7 +425,7 @@ export default function DashboardPage() {
                     </span>
                   )}
                   <svg
-                    className={`w-4 h-4 text-gray-400 transition-transform ${showPlayerSwitcher ? 'rotate-180' : ''}`}
+                    className={`w-4 h-4 text-gray-400 transition-transform ${showUserMenu ? 'rotate-180' : ''}`}
                     fill="none"
                     stroke="currentColor"
                     viewBox="0 0 24 24"
@@ -446,45 +434,18 @@ export default function DashboardPage() {
                   </svg>
                 </button>
 
-                {showPlayerSwitcher && (
-                  <div className="absolute right-0 mt-2 w-64 bg-espn-dark border border-espn-gray rounded-lg shadow-xl z-50 max-h-80 overflow-y-auto">
-                    <div className="px-4 py-2 border-b border-espn-gray">
-                      <p className="text-gray-400 text-xs font-medium uppercase">Switch Player</p>
+                {showUserMenu && (
+                  <div className="absolute right-0 mt-2 w-48 bg-espn-dark border border-espn-gray rounded-lg shadow-xl z-50">
+                    <div className="px-4 py-3 border-b border-espn-gray">
+                      <p className="text-white text-sm font-medium">{sessionPlayer.name}</p>
+                      <p className="text-gray-400 text-xs">{sessionPlayer.team_name}</p>
                     </div>
-                    {Object.entries(playersByTeam).map(([teamName, players]) => (
-                      <div key={teamName}>
-                        <div className="px-4 py-1.5 bg-espn-darker">
-                          <p className="text-gray-500 text-xs font-medium">{teamName}</p>
-                        </div>
-                        {players.map((player) => (
-                          <button
-                            key={player.id}
-                            onClick={() => switchPlayer(player)}
-                            className={`w-full text-left px-4 py-2 hover:bg-espn-gray transition-colors flex items-center justify-between ${
-                              player.name === currentPlayerName ? 'bg-espn-gray' : ''
-                            }`}
-                          >
-                            <div className="flex items-center space-x-2">
-                              <div className="w-6 h-6 bg-espn-lightgray rounded-full flex items-center justify-center text-white text-xs font-bold">
-                                {player.name.charAt(0).toUpperCase()}
-                              </div>
-                              <span className="text-white text-sm">{player.name}</span>
-                            </div>
-                            <span className="text-espn-accent text-xs font-bold">{player.total_points} pts</span>
-                          </button>
-                        ))}
-                      </div>
-                    ))}
-
-                    {/* Sign Out */}
-                    <div className="border-t border-espn-gray">
-                      <button
-                        onClick={signOut}
-                        className="w-full text-left px-4 py-2.5 hover:bg-espn-gray transition-colors text-red-400 text-sm font-medium"
-                      >
-                        Sign Out
-                      </button>
-                    </div>
+                    <button
+                      onClick={signOut}
+                      className="w-full text-left px-4 py-2.5 hover:bg-espn-gray transition-colors text-red-400 text-sm font-medium rounded-b-lg"
+                    >
+                      Sign Out
+                    </button>
                   </div>
                 )}
               </div>
@@ -506,7 +467,7 @@ export default function DashboardPage() {
                   {recentDrinks.map((drink) => (
                     <span key={`a-${drink.id}`} className="inline-flex items-center px-4 py-1.5 text-sm">
                       <span className="mr-1.5">{drinkEmoji[drink.drink_type] || drinkEmoji.beer}</span>
-                      <span className="text-espn-accent font-bold uppercase mr-1.5">{drink.team_name}</span>
+                      <span className="text-espn-accent font-bold uppercase mr-1.5">{drink.team_name || 'Unassigned'}</span>
                       <span className="text-gray-300">{getTickerLine(drink)}</span>
                       <span className="text-espn-gray mx-4">|</span>
                     </span>
@@ -516,7 +477,7 @@ export default function DashboardPage() {
                   {recentDrinks.map((drink) => (
                     <span key={`b-${drink.id}`} className="inline-flex items-center px-4 py-1.5 text-sm">
                       <span className="mr-1.5">{drinkEmoji[drink.drink_type] || drinkEmoji.beer}</span>
-                      <span className="text-espn-accent font-bold uppercase mr-1.5">{drink.team_name}</span>
+                      <span className="text-espn-accent font-bold uppercase mr-1.5">{drink.team_name || 'Unassigned'}</span>
                       <span className="text-gray-300">{getTickerLine(drink)}</span>
                       <span className="text-espn-gray mx-4">|</span>
                     </span>
@@ -684,15 +645,7 @@ export default function DashboardPage() {
                           </div>
                         ))}
                       </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteTeam(team.id, team.name);
-                        }}
-                        className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg transition-colors text-sm"
-                      >
-                        Delete Team
-                      </button>
+
                     </div>
                   )}
                 </div>
@@ -700,6 +653,38 @@ export default function DashboardPage() {
             )}
           </div>
         </div>
+
+        {/* Unassigned Players */}
+        {unassignedPlayers.length > 0 && (
+          <div className="bg-espn-dark rounded-lg shadow-xl overflow-hidden mt-6">
+            <div className="px-6 py-4 border-b border-espn-gray">
+              <h2 className="text-xl font-bold text-white">Unassigned Players</h2>
+            </div>
+            <div className="divide-y divide-espn-gray">
+              {unassignedPlayers.map((player: any) => (
+                <div key={player.id} className="px-6 py-4 flex items-center justify-between">
+                  <div className="flex items-center space-x-3">
+                    <div className="w-10 h-10 bg-espn-gray rounded-full flex items-center justify-center text-white font-bold">
+                      {player.name.charAt(0).toUpperCase()}
+                    </div>
+                    <div>
+                      <div className="flex items-center space-x-2">
+                        <span className="text-white font-medium">{player.name}</span>
+                        {getDrunkInfo(Number(player.drink_count) || 0).level > 0 && (
+                          <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${getDrunkInfo(Number(player.drink_count) || 0).badgeClass}`}>
+                            {getDrunkInfo(Number(player.drink_count) || 0).status}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-gray-400 text-xs">{player.drink_count} drinks</div>
+                    </div>
+                  </div>
+                  <div className="text-espn-accent font-bold text-lg">{player.total_points} pts</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Action Button */}
         <button

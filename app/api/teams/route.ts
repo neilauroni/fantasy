@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { sql } from '@vercel/postgres';
 import { USE_MOCK_DB } from '@/lib/db-config';
 import { fileDb } from '@/lib/file-db';
+import { getServerSession } from '@/lib/auth';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -85,10 +86,20 @@ export async function POST(request: Request) {
     }
 
     if (USE_MOCK_DB) {
-      const playerData = players.map((p: any) => ({ name: String(p), phone_number: '' }));
+      const auth = await getServerSession();
+      const accountId = auth?.session.accountId ?? null;
+      const playerData = players.map((p: any, i: number) => ({
+        name: String(p),
+        phone_number: '',
+        account_id: i === 0 ? accountId : null,
+      }));
       const result = await fileDb.createTeam(name, playerData, league_id);
       if ('error' in result) {
         return NextResponse.json({ error: result.error }, { status: 400 });
+      }
+      // Link session to the newly created primary player
+      if (auth && result.primaryPlayerId) {
+        await fileDb.updateSessionPlayer(auth.token, result.primaryPlayerId);
       }
       return NextResponse.json(result, { status: 201 });
     }

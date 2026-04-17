@@ -43,88 +43,42 @@ export default function ScorePage() {
   const countdownInterval = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
-    const name = localStorage.getItem('playerName');
-    if (!name) {
-      router.push('/signup');
-      return;
-    }
-    setPlayerName(name);
+    fetch('/api/auth/me')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (!data?.player) {
+          router.push('/');
+          return;
+        }
+        const player = data.player;
+        setPlayerName(player.name);
+        setPlayerId(player.id.toString());
+        setPlayerNotFound(false);
+        setStats({
+          total_points: player.total_points,
+          drink_count: player.drink_count,
+          name: player.name,
+          team_name: player.team_name,
+        });
 
-    // Check if we have a saved player ID
-    const savedPlayerId = localStorage.getItem('playerId');
-    if (savedPlayerId) {
-      fetchPlayerById(savedPlayerId);
-    } else {
-      fetchPlayerData(name);
-    }
+        fetch(`/api/drinks/${player.id}`)
+          .then(r => r.json())
+          .then(history => setDrinkHistory(history))
+          .catch(() => {});
 
-    // Start happy hour polling
-    const leagueId = localStorage.getItem('leagueId');
-    if (leagueId) {
-      checkHappyHour(leagueId);
-      happyHourInterval.current = setInterval(() => checkHappyHour(leagueId), 10000);
-    }
+        const leagueId = player.league_id?.toString();
+        if (leagueId) {
+          checkHappyHour(leagueId);
+          happyHourInterval.current = setInterval(() => checkHappyHour(leagueId), 10000);
+        }
+      })
+      .catch(() => router.push('/'));
 
     return () => {
       if (happyHourInterval.current) clearInterval(happyHourInterval.current);
       if (countdownInterval.current) clearInterval(countdownInterval.current);
     };
   }, [router]);
-
-  const fetchPlayerById = async (id: string) => {
-    try {
-      const response = await fetch(`/api/players/${id}`);
-      if (response.ok) {
-        const player = await response.json();
-        setPlayerId(id);
-        setPlayerNotFound(false);
-        setStats({
-          total_points: player.total_points,
-          drink_count: player.drink_count,
-          name: player.name,
-          team_name: player.team_name,
-        });
-
-        const historyResponse = await fetch(`/api/drinks/${id}`);
-        const history = await historyResponse.json();
-        setDrinkHistory(history);
-      } else {
-        // Fallback to name search
-        fetchPlayerData(playerName);
-      }
-    } catch (error) {
-      console.error('Error fetching player by ID:', error);
-      fetchPlayerData(playerName);
-    }
-  };
-
-  const fetchPlayerData = async (name: string) => {
-    try {
-      const playersResponse = await fetch('/api/players');
-      const players = await playersResponse.json();
-      const player = players.find((p: any) => p.name === name);
-
-      if (player) {
-        setPlayerId(player.id.toString());
-        setPlayerNotFound(false);
-        localStorage.setItem('playerId', player.id.toString());
-        setStats({
-          total_points: player.total_points,
-          drink_count: player.drink_count,
-          name: player.name,
-          team_name: player.team_name,
-        });
-
-        const historyResponse = await fetch(`/api/drinks/${player.id}`);
-        const history = await historyResponse.json();
-        setDrinkHistory(history);
-      } else {
-        setPlayerNotFound(true);
-      }
-    } catch (error) {
-      console.error('Error fetching player data:', error);
-    }
-  };
 
   const multiplier = happyHour ? happyHour.multiplier : 1;
 
@@ -156,7 +110,7 @@ export default function ScorePage() {
         setConfirmDrink({ type: drinkType, points: actualPoints, key: Date.now() });
         toastTimeout.current = setTimeout(() => setConfirmDrink(null), 1800);
         // Refresh using player ID for accuracy
-        await fetchPlayerById(playerId);
+        await refreshPlayerStats(playerId!);
       }
     } catch (error) {
       console.error('Error adding drink:', error);
@@ -175,10 +129,30 @@ export default function ScorePage() {
       });
 
       if (response.ok && playerId) {
-        await fetchPlayerById(playerId);
+        await refreshPlayerStats(playerId!);
       }
     } catch (error) {
       console.error('Error deleting drink:', error);
+    }
+  };
+
+  const refreshPlayerStats = async (id: string) => {
+    try {
+      const response = await fetch(`/api/players/${id}`);
+      if (response.ok) {
+        const player = await response.json();
+        setStats({
+          total_points: player.total_points,
+          drink_count: player.drink_count,
+          name: player.name,
+          team_name: player.team_name,
+        });
+        const historyResponse = await fetch(`/api/drinks/${id}`);
+        const history = await historyResponse.json();
+        setDrinkHistory(history);
+      }
+    } catch (error) {
+      console.error('Error refreshing player stats:', error);
     }
   };
 

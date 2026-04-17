@@ -29,18 +29,26 @@ export default function ManagePage() {
   const [leagueId, setLeagueId] = useState<string | null>(null);
 
   useEffect(() => {
-    const savedLeagueId = localStorage.getItem('leagueId');
-    setLeagueId(savedLeagueId);
-  }, []);
+    fetch('/api/auth/me')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (!data?.player) {
+          router.push('/');
+          return;
+        }
+        const lid = data.player.league_id?.toString() || null;
+        setLeagueId(lid);
+      })
+      .catch(() => router.push('/'));
+  }, [router]);
 
   useEffect(() => {
-    fetchData();
+    if (leagueId !== null) fetchData();
   }, [leagueId]);
 
   const fetchData = async () => {
     try {
-      const savedLeagueId = localStorage.getItem('leagueId');
-      const leagueParam = savedLeagueId ? `?leagueId=${savedLeagueId}` : '';
+      const leagueParam = leagueId ? `?leagueId=${leagueId}` : '';
       const [teamsRes, playersRes] = await Promise.all([
         fetch(`/api/teams${leagueParam}`),
         fetch(`/api/players${leagueParam}`),
