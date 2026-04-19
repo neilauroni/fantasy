@@ -1,6 +1,5 @@
-// Database configuration - automatically switches between file-based and real DB
-
-export const USE_MOCK_DB = !process.env.POSTGRES_URL;
+// fileDb now uses Neon Postgres — always use the fileDb path in all routes
+export const USE_MOCK_DB = true;
 
 export function getDbMode() {
   return USE_MOCK_DB ? 'file' : 'postgres';
