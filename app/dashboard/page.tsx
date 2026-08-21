@@ -23,7 +23,7 @@ interface Team {
 interface LeagueInfo {
   id: number;
   name: string;
-  invite_code: string;
+  invite_code?: string;
 }
 
 interface HappyHourEvent {
@@ -52,22 +52,19 @@ export default function DashboardPage() {
   const [leagueId, setLeagueId] = useState<string | null>(null);
   const [leagueInfo, setLeagueInfo] = useState<LeagueInfo | null>(null);
 
-  // Session player state
   const [sessionPlayer, setSessionPlayer] = useState<any | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
-  // Unassigned players
   const [unassignedPlayers, setUnassignedPlayers] = useState<Player[]>([]);
 
-  // Ticker state
   const [recentDrinks, setRecentDrinks] = useState<RecentDrink[]>([]);
   const tickerRef = useRef<HTMLDivElement>(null);
   const firstCopyRef = useRef<HTMLDivElement>(null);
   const tickerPositionRef = useRef(0);
   const tickerAnimationRef = useRef<number | null>(null);
 
-  // Happy Hour state
   const [happyHour, setHappyHour] = useState<HappyHourEvent | null>(null);
   const happyHourInterval = useRef<NodeJS.Timeout | null>(null);
   const countdownInterval = useRef<NodeJS.Timeout | null>(null);
@@ -76,15 +73,19 @@ export default function DashboardPage() {
     fetch('/api/auth/me')
       .then(res => res.ok ? res.json() : null)
       .then(data => {
-        if (!data?.player) {
+        if (!data || data.state !== 'ready') {
           router.push('/');
           return;
         }
-        const lid = data.player.league_id?.toString() || null;
-        setLeagueId(lid);
-        setSessionPlayer(data.player);
-        if (lid) {
-          fetchLeagueInfo(lid);
+        const player = data.player;
+        const league = data.league;
+        setSessionPlayer(player);
+        setIsAdmin(data.account?.isAdmin || false);
+
+        if (league) {
+          const lid = league.id.toString();
+          setLeagueId(lid);
+          setLeagueInfo(league);
           fetchRecentDrinks(lid);
           fetchUnassignedPlayers(lid);
           checkHappyHour(lid);
@@ -115,9 +116,8 @@ export default function DashboardPage() {
     return () => clearInterval(interval);
   }, [leagueId]);
 
-  // JS-based ticker scroll — persists position across re-renders
   useEffect(() => {
-    const speed = 50; // pixels per second
+    const speed = 50;
     let lastTime = performance.now();
 
     const animate = (time: number) => {
@@ -149,7 +149,6 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // Close dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
@@ -159,18 +158,6 @@ export default function DashboardPage() {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
-
-  const fetchLeagueInfo = async (id: string) => {
-    try {
-      const response = await fetch(`/api/leagues/${id}`);
-      if (response.ok) {
-        const data = await response.json();
-        setLeagueInfo(data);
-      }
-    } catch (error) {
-      console.error('Error fetching league info:', error);
-    }
-  };
 
   const fetchUnassignedPlayers = async (id: string) => {
     try {
@@ -242,6 +229,7 @@ export default function DashboardPage() {
     try {
       const url = leagueId ? `/api/teams?leagueId=${leagueId}` : '/api/teams';
       const response = await fetch(url);
+      if (!response.ok) return;
       const data = await response.json();
       if (!Array.isArray(data)) return;
       setTeams((prevTeams) =>
@@ -270,6 +258,7 @@ export default function DashboardPage() {
 
     try {
       const response = await fetch(`/api/teams/${teamId}`);
+      if (!response.ok) return;
       const teamData = await response.json();
 
       setTeams((prevTeams) =>
@@ -282,35 +271,6 @@ export default function DashboardPage() {
       console.error('Error fetching team details:', error);
     }
   };
-
-  const deleteTeam = async (teamId: number, teamName: string) => {
-    if (!confirm(`Are you sure you want to delete team "${teamName}"? This will remove all players and their drinks.`)) {
-      return;
-    }
-
-    try {
-      const response = await fetch(`/api/teams?id=${teamId}`, {
-        method: 'DELETE',
-      });
-
-      if (response.ok) {
-        await fetchTeams();
-      }
-    } catch (error) {
-      console.error('Error deleting team:', error);
-    }
-  };
-
-  const teamColors = [
-    'bg-blue-600',
-    'bg-red-600',
-    'bg-green-600',
-    'bg-purple-600',
-    'bg-yellow-600',
-    'bg-pink-600',
-    'bg-indigo-600',
-    'bg-orange-600',
-  ];
 
   const drinkEmoji: Record<string, string> = {
     beer: '\u{1F37A}',
@@ -348,138 +308,105 @@ export default function DashboardPage() {
     return template(drink.player_name, drink.points, drink.player_total, drink.team_total);
   };
 
-  const getDrunkInfo = (drinkCount: number) => {
-    const level = drinkCount === 0 ? 0 : drinkCount <= 4 ? 1 : drinkCount <= 9 ? 2 : drinkCount <= 17 ? 3 : 4;
-    const status = ['Sober', 'Buzzed', 'Tipsy', 'Drunk', 'Wasted'][level];
-    const badgeClass = [
-      '',
-      'text-green-400 bg-green-900/30',
-      'text-yellow-400 bg-yellow-900/30',
-      'text-orange-400 bg-orange-900/30',
-      'text-red-400 bg-red-900/30',
-    ][level];
-    return { level, status, badgeClass };
-  };
-
-  // Drunk level effects based on current player's drink count
-  const currentDrinkCount = sessionPlayer ? Number(sessionPlayer.drink_count) || 0 : 0;
-  const drunkLevel = currentDrinkCount === 0 ? 0
-    : currentDrinkCount <= 4 ? 1
-    : currentDrinkCount <= 9 ? 2
-    : currentDrinkCount <= 17 ? 3
-    : 4;
-  const drunkStatus = ['Sober', 'Buzzed', 'Tipsy', 'Drunk', 'Wasted'][drunkLevel];
-  const swayClass = ['', 'animate-sway-buzzed', 'animate-sway-tipsy', 'animate-sway-drunk', 'animate-sway-wasted-rainbow'][drunkLevel];
-  const blurAmount = [0, 0, 0.4, 0.9, 0][drunkLevel];
-  const hueRotate = [0, 0, 8, 25, 0][drunkLevel];
-  const saturate = [1, 1, 1.1, 1.3, 1][drunkLevel];
-  const brightness = [1, 1, 1, 0.95, 1][drunkLevel];
+  const rankColors = ['text-yellow-400', 'text-gray-300', 'text-amber-600'];
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-espn-darker flex items-center justify-center">
-        <div className="text-white text-xl">Loading...</div>
+      <div className="min-h-screen bg-app-bg flex items-center justify-center">
+        <div className="text-label-secondary text-lg">Loading...</div>
       </div>
     );
   }
 
   return (
-    <div className="h-screen bg-espn-darker flex flex-col overflow-hidden">
+    <div className="h-screen bg-app-bg flex flex-col overflow-hidden">
       {/* Header */}
-      <div className="bg-espn-dark border-b border-espn-gray shrink-0" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
-        <div className="max-w-6xl mx-auto px-4 py-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-3xl font-bold text-white mb-1">Fantasy Drinking</h1>
-              {leagueInfo ? (
-                <div className="flex items-center space-x-3">
-                  <p className="text-espn-accent font-medium">{leagueInfo.name}</p>
-                  <span className="text-gray-600 text-xs font-mono bg-espn-gray px-2 py-0.5 rounded">
+      <header className="bg-app-card/80 backdrop-blur-lg border-b border-app-separator shrink-0 z-40" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+        <div className="px-5 py-3 flex items-center justify-between">
+          <div>
+            <h1 className="text-lg font-bold text-white">Fantasy Drinking</h1>
+            {leagueInfo && (
+              <div className="flex items-center gap-2 mt-0.5">
+                <span className="text-label-secondary text-sm">{leagueInfo.name}</span>
+                {leagueInfo.invite_code && (
+                  <span className="text-label-quaternary text-[10px] font-mono bg-app-elevated px-1.5 py-0.5 rounded">
                     {leagueInfo.invite_code}
                   </span>
-                </div>
-              ) : (
-                <p className="text-gray-400">Live Team Leaderboard</p>
-              )}
-            </div>
-
-            {/* User Menu */}
-            {sessionPlayer && (
-              <div className="relative" ref={userMenuRef}>
-                <button
-                  onClick={() => setShowUserMenu(!showUserMenu)}
-                  className="flex items-center space-x-2 bg-espn-gray hover:bg-espn-lightgray px-4 py-2 rounded-lg transition-colors"
-                >
-                  <div className="w-8 h-8 bg-espn-accent rounded-full flex items-center justify-center text-white text-sm font-bold">
-                    {sessionPlayer.name.charAt(0).toUpperCase()}
-                  </div>
-                  <span className="text-white font-medium text-sm">{sessionPlayer.name}</span>
-                  {drunkLevel > 0 && (
-                    <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${
-                      drunkLevel === 1 ? 'text-green-400 bg-green-900/30' :
-                      drunkLevel === 2 ? 'text-yellow-400 bg-yellow-900/30' :
-                      drunkLevel === 3 ? 'text-orange-400 bg-orange-900/30' :
-                      'text-red-400 bg-red-900/30'
-                    }`}>
-                      {drunkStatus}
-                    </span>
-                  )}
-                  <svg
-                    className={`w-4 h-4 text-gray-400 transition-transform ${showUserMenu ? 'rotate-180' : ''}`}
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                  </svg>
-                </button>
-
-                {showUserMenu && (
-                  <div className="absolute right-0 mt-2 w-48 bg-espn-dark border border-espn-gray rounded-lg shadow-xl z-50">
-                    <div className="px-4 py-3 border-b border-espn-gray">
-                      <p className="text-white text-sm font-medium">{sessionPlayer.name}</p>
-                      <p className="text-gray-400 text-xs">{sessionPlayer.team_name}</p>
-                    </div>
-                    <button
-                      onClick={signOut}
-                      className="w-full text-left px-4 py-2.5 hover:bg-espn-gray transition-colors text-red-400 text-sm font-medium rounded-b-lg"
-                    >
-                      Sign Out
-                    </button>
-                  </div>
                 )}
               </div>
             )}
           </div>
-        </div>
-      </div>
 
-      {/* Ticker Banner */}
+          {sessionPlayer && (
+            <div className="relative" ref={userMenuRef}>
+              <button
+                onClick={() => setShowUserMenu(!showUserMenu)}
+                className="w-9 h-9 bg-app-accent rounded-full flex items-center justify-center text-white text-sm font-semibold active:opacity-80 transition-opacity"
+              >
+                {sessionPlayer.name.charAt(0).toUpperCase()}
+              </button>
+
+              {showUserMenu && (
+                <div className="absolute right-0 mt-2 w-52 bg-app-card border border-app-separator rounded-2xl shadow-2xl overflow-hidden z-50">
+                  <div className="px-4 py-3 border-b border-app-separator">
+                    <p className="text-white text-sm font-semibold">{sessionPlayer.name}</p>
+                    <p className="text-label-secondary text-xs">{sessionPlayer.team_name || 'No team'}</p>
+                  </div>
+                  {isAdmin && (
+                    <button
+                      onClick={() => router.push('/admin')}
+                      className="w-full text-left px-4 py-2.5 active:bg-app-elevated transition-colors text-label-secondary text-sm border-b border-app-separator"
+                    >
+                      Admin
+                    </button>
+                  )}
+                  <button
+                    onClick={signOut}
+                    className="w-full text-left px-4 py-2.5 active:bg-app-elevated transition-colors text-app-red text-sm font-medium"
+                  >
+                    Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Happy Hour Banner */}
+      {happyHour && (
+        <div className="animate-pulse-glow bg-app-yellow/10 border-b border-app-yellow/20 text-center py-2.5 px-4 shrink-0">
+          <div className="text-app-yellow font-bold text-sm">HAPPY HOUR &mdash; {happyHour.multiplier}X POINTS</div>
+          <div className="text-app-yellow/70 text-xs font-medium">{formatCountdown(happyHour.remaining_ms)} remaining</div>
+        </div>
+      )}
+
+      {/* Ticker */}
       {recentDrinks.length > 0 && (
-        <div className="bg-espn-darker border-b border-espn-gray overflow-hidden shrink-0">
+        <div className="bg-app-card border-b border-app-separator overflow-hidden shrink-0">
           <div className="flex items-center">
-            <div className="bg-espn-accent px-3 py-1.5 text-white text-xs font-bold uppercase tracking-wider whitespace-nowrap z-10 shrink-0">
-              Latest
+            <div className="bg-app-accent px-2.5 py-1.5 text-white text-[10px] font-bold uppercase tracking-wider shrink-0 z-10">
+              Live
             </div>
             <div className="overflow-hidden flex-1">
               <div ref={tickerRef} className="whitespace-nowrap flex will-change-transform" style={{ width: 'max-content' }}>
                 <div ref={firstCopyRef} className="flex shrink-0">
                   {recentDrinks.map((drink) => (
-                    <span key={`a-${drink.id}`} className="inline-flex items-center px-4 py-1.5 text-sm">
+                    <span key={`a-${drink.id}`} className="inline-flex items-center px-3 py-1.5 text-xs">
                       <span className="mr-1.5">{drinkEmoji[drink.drink_type] || drinkEmoji.beer}</span>
-                      <span className="text-espn-accent font-bold uppercase mr-1.5">{drink.team_name || 'Unassigned'}</span>
-                      <span className="text-gray-300">{getTickerLine(drink)}</span>
-                      <span className="text-espn-gray mx-4">|</span>
+                      <span className="text-app-accent font-semibold uppercase mr-1.5">{drink.team_name || 'Free Agent'}</span>
+                      <span className="text-label-secondary">{getTickerLine(drink)}</span>
+                      <span className="text-label-quaternary mx-3">|</span>
                     </span>
                   ))}
                 </div>
                 <div className="flex shrink-0" aria-hidden="true">
                   {recentDrinks.map((drink) => (
-                    <span key={`b-${drink.id}`} className="inline-flex items-center px-4 py-1.5 text-sm">
+                    <span key={`b-${drink.id}`} className="inline-flex items-center px-3 py-1.5 text-xs">
                       <span className="mr-1.5">{drinkEmoji[drink.drink_type] || drinkEmoji.beer}</span>
-                      <span className="text-espn-accent font-bold uppercase mr-1.5">{drink.team_name || 'Unassigned'}</span>
-                      <span className="text-gray-300">{getTickerLine(drink)}</span>
-                      <span className="text-espn-gray mx-4">|</span>
+                      <span className="text-app-accent font-semibold uppercase mr-1.5">{drink.team_name || 'Free Agent'}</span>
+                      <span className="text-label-secondary">{getTickerLine(drink)}</span>
+                      <span className="text-label-quaternary mx-3">|</span>
                     </span>
                   ))}
                 </div>
@@ -489,222 +416,150 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Happy Hour Banner */}
-      {happyHour && (
-        <div className="animate-pulse-glow bg-gradient-to-r from-yellow-600 via-orange-500 to-yellow-600 text-white text-center py-3 px-4 font-bold shadow-lg shrink-0">
-          <div className="text-lg">HAPPY HOUR — {happyHour.multiplier}X POINTS</div>
-          <div className="text-sm font-medium opacity-90">{formatCountdown(happyHour.remaining_ms)} remaining</div>
-        </div>
-      )}
-
-      <div
-        className={`flex-1 overflow-y-auto min-h-0 ${swayClass}`}
-        style={{
-          filter: drunkLevel > 0 && drunkLevel < 4 ? `blur(${blurAmount}px) hue-rotate(${hueRotate}deg) saturate(${saturate}) brightness(${brightness})` : undefined,
-          transition: 'filter 1s ease',
-        }}
-      >
-      <div className="max-w-6xl mx-auto p-4" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
-        {/* Stats Header */}
-        <div className="grid grid-cols-3 gap-4 mb-6">
-          <div className="bg-espn-dark rounded-lg p-4 text-center shadow-lg">
-            <div className="text-2xl font-bold text-white">{teams.length}</div>
-            <div className="text-sm text-gray-400 mt-1">Teams</div>
-          </div>
-          <div className="bg-espn-dark rounded-lg p-4 text-center shadow-lg">
-            <div className="text-2xl font-bold text-espn-accent">
-              {teams.reduce((sum, team) => sum + (Number(team.total_points) || 0), 0)}
+      {/* Scrollable Content */}
+      <div className="flex-1 overflow-y-auto min-h-0">
+        <div className="px-4 pt-4" style={{ paddingBottom: 'max(96px, calc(76px + env(safe-area-inset-bottom)))' }}>
+          {/* Stats Row */}
+          <div className="grid grid-cols-3 gap-3 mb-5">
+            <div className="bg-app-card rounded-2xl p-3 text-center">
+              <div className="text-xl font-bold text-white">{teams.length}</div>
+              <div className="text-[11px] text-label-secondary mt-0.5">Teams</div>
             </div>
-            <div className="text-sm text-gray-400 mt-1">Total Points</div>
-          </div>
-          <div className="bg-espn-dark rounded-lg p-4 text-center shadow-lg">
-            <div className="text-2xl font-bold text-espn-green">
-              {teams[0]?.name || 'N/A'}
+            <div className="bg-app-card rounded-2xl p-3 text-center">
+              <div className="text-xl font-bold text-app-accent">
+                {teams.reduce((sum, team) => sum + (Number(team.total_points) || 0), 0)}
+              </div>
+              <div className="text-[11px] text-label-secondary mt-0.5">Total Points</div>
             </div>
-            <div className="text-sm text-gray-400 mt-1">Leading Team</div>
-          </div>
-        </div>
-
-        {/* Leaderboard */}
-        <div className="bg-espn-dark rounded-lg shadow-xl overflow-hidden">
-          <div className="px-6 py-4 border-b border-espn-gray">
-            <h2 className="text-xl font-bold text-white">Team Rankings</h2>
+            <div className="bg-app-card rounded-2xl p-3 text-center">
+              <div className="text-sm font-bold text-app-green truncate">
+                {teams[0]?.name || '\u2014'}
+              </div>
+              <div className="text-[11px] text-label-secondary mt-0.5">Leading</div>
+            </div>
           </div>
 
-          <div className="divide-y divide-espn-gray">
+          {/* Team Rankings */}
+          <div className="bg-app-card rounded-2xl overflow-hidden mb-5">
+            <div className="px-4 py-3 border-b border-app-separator">
+              <h2 className="text-base font-bold text-white">Rankings</h2>
+            </div>
+
             {teams.length === 0 ? (
-              <div className="p-8 text-center text-gray-400">
+              <div className="p-8 text-center text-label-secondary text-sm">
                 No teams yet. Create your first team!
               </div>
             ) : (
-              teams.map((team, index) => (
-                <div key={team.id}>
-                  {/* Team Row */}
-                  <div
-                    onClick={() => toggleTeam(team.id)}
-                    className="px-6 py-4 hover:bg-espn-gray cursor-pointer transition-colors"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center space-x-4 flex-1">
-                        {/* Rank */}
-                        <div className="w-12 text-center">
-                          <div
-                            className={`text-2xl font-bold ${
-                              index === 0
-                                ? 'text-yellow-400'
-                                : index === 1
-                                ? 'text-gray-300'
-                                : index === 2
-                                ? 'text-orange-400'
-                                : 'text-gray-500'
-                            }`}
-                          >
-                            {index + 1}
-                          </div>
-                        </div>
+              <div className="divide-y divide-app-separator">
+                {teams.map((team, index) => (
+                  <div key={team.id}>
+                    <button
+                      onClick={() => toggleTeam(team.id)}
+                      className="w-full px-4 py-3.5 flex items-center active:bg-app-elevated/50 transition-colors"
+                    >
+                      <div className={`w-7 text-center text-lg font-bold ${rankColors[index] || 'text-label-tertiary'}`}>
+                        {index + 1}
+                      </div>
 
-                        {/* Team Badge */}
-                        <div
-                          className={`w-12 h-12 rounded-lg ${
-                            teamColors[index % teamColors.length]
-                          } flex items-center justify-center text-white font-bold text-lg shadow-lg`}
-                        >
-                          {team.name.charAt(0).toUpperCase()}
-                        </div>
+                      <div className="flex-1 ml-3 text-left">
+                        <div className="text-white font-semibold text-[15px]">{team.name}</div>
+                        <div className="text-label-tertiary text-xs">{Number(team.player_count) || 0} players</div>
+                      </div>
 
-                        {/* Team Info */}
-                        <div className="flex-1">
-                          <div className="text-white font-bold text-lg">
-                            {team.name}
-                          </div>
-                          <div className="text-gray-400 text-sm">
-                            {Number(team.player_count) || 0} players
-                          </div>
-                        </div>
+                      <div className="text-right mr-3">
+                        <div className="text-app-accent font-bold text-lg">{team.total_points || 0}</div>
+                        <div className="text-label-quaternary text-[10px]">pts</div>
+                      </div>
 
-                        {/* Points */}
-                        <div className="text-right">
-                          <div className="text-espn-accent font-bold text-2xl">
-                            {team.total_points || 0}
-                          </div>
-                          <div className="text-gray-400 text-xs">points</div>
-                        </div>
+                      <svg
+                        className={`w-4 h-4 text-label-tertiary transition-transform ${expandedTeamId === team.id ? 'rotate-180' : ''}`}
+                        fill="none" stroke="currentColor" viewBox="0 0 24 24"
+                      >
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                      </svg>
+                    </button>
 
-                        {/* Expand Icon */}
-                        <div className="text-gray-400 ml-4">
-                          <svg
-                            className={`w-6 h-6 transition-transform ${
-                              expandedTeamId === team.id ? 'rotate-180' : ''
-                            }`}
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M19 9l-7 7-7-7"
-                            />
-                          </svg>
+                    {expandedTeamId === team.id && team.players && (
+                      <div className="px-4 pb-3">
+                        <div className="bg-app-elevated/50 rounded-xl overflow-hidden divide-y divide-app-separator/50">
+                          {team.players.map((player) => (
+                            <div key={player.id} className="px-3 py-2.5 flex items-center justify-between">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-7 h-7 bg-app-tertiary rounded-full flex items-center justify-center text-white text-xs font-semibold">
+                                  {player.name.charAt(0).toUpperCase()}
+                                </div>
+                                <div>
+                                  <div className="text-white text-sm font-medium">{player.name}</div>
+                                  <div className="text-label-tertiary text-[11px]">{player.drink_count} drinks</div>
+                                </div>
+                              </div>
+                              <div className="text-app-accent font-semibold text-sm">{player.total_points} pts</div>
+                            </div>
+                          ))}
                         </div>
                       </div>
-                    </div>
+                    )}
                   </div>
-
-                  {/* Expanded Player Breakdown */}
-                  {expandedTeamId === team.id && team.players && (
-                    <div className="bg-espn-darker px-6 py-4">
-                      <div className="space-y-2 mb-3">
-                        {team.players.map((player) => (
-                          <div
-                            key={player.id}
-                            className="flex items-center justify-between bg-espn-gray rounded-lg px-4 py-3"
-                          >
-                            <div className="flex items-center space-x-3">
-                              <div className="w-8 h-8 bg-espn-lightgray rounded-full flex items-center justify-center text-white text-sm font-bold">
-                                {player.name.charAt(0).toUpperCase()}
-                              </div>
-                              <div>
-                                <div className="flex items-center space-x-2">
-                                  <span className="text-white font-medium">{player.name}</span>
-                                  {getDrunkInfo(Number(player.drink_count) || 0).level > 0 && (
-                                    <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${getDrunkInfo(Number(player.drink_count) || 0).badgeClass}`}>
-                                      {getDrunkInfo(Number(player.drink_count) || 0).status}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-gray-400 text-xs">
-                                  {player.drink_count} drinks
-                                </div>
-                              </div>
-                            </div>
-                            <div className="text-espn-accent font-bold">
-                              {player.total_points} pts
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                    </div>
-                  )}
-                </div>
-              ))
+                ))}
+              </div>
             )}
           </div>
-        </div>
 
-        {/* Unassigned Players */}
-        {unassignedPlayers.length > 0 && (
-          <div className="bg-espn-dark rounded-lg shadow-xl overflow-hidden mt-6">
-            <div className="px-6 py-4 border-b border-espn-gray">
-              <h2 className="text-xl font-bold text-white">Unassigned Players</h2>
-            </div>
-            <div className="divide-y divide-espn-gray">
-              {unassignedPlayers.map((player: any) => (
-                <div key={player.id} className="px-6 py-4 flex items-center justify-between">
-                  <div className="flex items-center space-x-3">
-                    <div className="w-10 h-10 bg-espn-gray rounded-full flex items-center justify-center text-white font-bold">
-                      {player.name.charAt(0).toUpperCase()}
-                    </div>
-                    <div>
-                      <div className="flex items-center space-x-2">
-                        <span className="text-white font-medium">{player.name}</span>
-                        {getDrunkInfo(Number(player.drink_count) || 0).level > 0 && (
-                          <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full ${getDrunkInfo(Number(player.drink_count) || 0).badgeClass}`}>
-                            {getDrunkInfo(Number(player.drink_count) || 0).status}
-                          </span>
-                        )}
+          {/* Unassigned Players */}
+          {unassignedPlayers.length > 0 && (
+            <div className="bg-app-card rounded-2xl overflow-hidden mb-5">
+              <div className="px-4 py-3 border-b border-app-separator">
+                <h2 className="text-base font-bold text-white">Free Agents</h2>
+              </div>
+              <div className="divide-y divide-app-separator">
+                {unassignedPlayers.map((player: any) => (
+                  <div key={player.id} className="px-4 py-3 flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 bg-app-elevated rounded-full flex items-center justify-center text-white text-sm font-semibold">
+                        {player.name.charAt(0).toUpperCase()}
                       </div>
-                      <div className="text-gray-400 text-xs">{player.drink_count} drinks</div>
+                      <div>
+                        <div className="text-white text-sm font-medium">{player.name}</div>
+                        <div className="text-label-tertiary text-xs">{player.drink_count} drinks</div>
+                      </div>
                     </div>
+                    <div className="text-app-accent font-semibold">{player.total_points} pts</div>
                   </div>
-                  <div className="text-espn-accent font-bold text-lg">{player.total_points} pts</div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
+      </div>
 
-        {/* Action Button */}
-        <button
-          onClick={() => router.push('/score')}
-          className="w-full mt-6 bg-espn-accent hover:bg-orange-600 text-white font-bold py-4 px-6 rounded-lg transition-colors shadow-lg"
-        >
-          Add Drinks
-        </button>
-
-        {/* Admin Link */}
-        <div className="mt-6 text-center">
-          <button
-            onClick={() => router.push('/admin')}
-            className="text-gray-600 hover:text-gray-400 text-xs transition-colors"
-          >
-            Admin
+      {/* Bottom Tab Bar */}
+      <nav className="fixed bottom-0 inset-x-0 bg-app-card/90 backdrop-blur-xl border-t border-app-separator z-50">
+        <div className="flex items-stretch justify-around max-w-lg mx-auto" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+          <button className="flex-1 flex flex-col items-center pt-2 pb-1 text-app-accent">
+            <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="12" width="5" height="9" rx="1" />
+              <rect x="9.5" y="4" width="5" height="17" rx="1" />
+              <rect x="16" y="8" width="5" height="13" rx="1" />
+            </svg>
+            <span className="text-[10px] mt-0.5 font-medium">Leaderboard</span>
+          </button>
+          <button onClick={() => router.push('/score')} className="flex-1 flex flex-col items-center pt-2 pb-1 text-label-tertiary active:text-app-accent transition-colors">
+            <svg className="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M12 8v8M8 12h8" />
+            </svg>
+            <span className="text-[10px] mt-0.5 font-medium">Score</span>
+          </button>
+          <button onClick={() => router.push('/manage')} className="flex-1 flex flex-col items-center pt-2 pb-1 text-label-tertiary active:text-app-accent transition-colors">
+            <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
+            </svg>
+            <span className="text-[10px] mt-0.5 font-medium">Manage</span>
           </button>
         </div>
-      </div>
-      </div>
+      </nav>
     </div>
   );
 }

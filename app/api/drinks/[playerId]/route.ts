@@ -1,39 +1,16 @@
 import { NextResponse } from 'next/server';
-import { sql } from '@vercel/postgres';
-import { USE_MOCK_DB } from '@/lib/db-config';
+import { requireActivePlayer, requireServerSession } from '@/lib/auth';
+import { ApiError, handleRouteError, positiveInteger } from '@/lib/api';
 import { fileDb } from '@/lib/file-db';
 
-export async function GET(
-  request: Request,
-  { params }: { params: Promise<{ playerId: string }> }
-) {
+export async function GET(_request: Request, { params }: { params: Promise<{ playerId: string }> }) {
   try {
-    const { playerId } = await params;
-
-    if (USE_MOCK_DB) {
-      const drinks = await fileDb.getDrinkHistory(parseInt(playerId));
-      return NextResponse.json(drinks);
-    }
-
-    const result = await sql`
-      SELECT
-        id,
-        player_id,
-        drink_type,
-        points,
-        timestamp
-      FROM drinks
-      WHERE player_id = ${playerId}
-      ORDER BY timestamp DESC
-      LIMIT 50
-    `;
-
-    return NextResponse.json(result.rows);
+    const auth = await requireServerSession();
+    const active = await requireActivePlayer(auth);
+    const playerId = positiveInteger((await params).playerId, 'playerId');
+    if (playerId !== active.id) throw new ApiError(403, 'You can only view your own drink history', 'FORBIDDEN');
+    return NextResponse.json(await fileDb.getDrinkHistory(playerId));
   } catch (error) {
-    console.error('Error fetching drink history:', error);
-    return NextResponse.json(
-      { error: 'Failed to fetch drink history' },
-      { status: 500 }
-    );
+    return handleRouteError(error, 'Failed to fetch drink history');
   }
 }

@@ -1,62 +1,35 @@
 import { NextResponse } from 'next/server';
-import { sql } from '@vercel/postgres';
-import { USE_MOCK_DB } from '@/lib/db-config';
+import { requireLeagueManager, requireServerSession } from '@/lib/auth';
+import { ApiError, handleRouteError, positiveInteger, readJsonObject } from '@/lib/api';
 import { fileDb } from '@/lib/file-db';
 
-// Move player to different team
 export async function PATCH(request: Request) {
   try {
-    const { playerId, newTeamId } = await request.json();
-
-    if (!playerId || !newTeamId) {
-      return NextResponse.json(
-        { error: 'Player ID and new team ID required' },
-        { status: 400 }
-      );
-    }
-
-    if (USE_MOCK_DB) {
-      const result = await fileDb.movePlayerToTeam(parseInt(playerId), parseInt(newTeamId));
-      if (!result.success) {
-        return NextResponse.json({ error: result.error }, { status: 404 });
-      }
-      return NextResponse.json({ success: true });
-    }
-
-    await sql`UPDATE players SET team_id = ${newTeamId} WHERE id = ${playerId}`;
+    const auth = await requireServerSession();
+    const body = await readJsonObject(request);
+    const playerId = positiveInteger(body.playerId, 'playerId');
+    const newTeamId = positiveInteger(body.newTeamId, 'newTeamId');
+    const player = await fileDb.getPlayer(playerId);
+    if (!player) return NextResponse.json({ error: 'Player not found' }, { status: 404 });
+    await requireLeagueManager(auth, player.league_id);
+    const moved = await fileDb.movePlayerToTeam(playerId, newTeamId);
+    if (!moved) throw new ApiError(409, 'The destination team must be in the same league', 'CROSS_LEAGUE_MOVE');
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Error moving player:', error);
-    return NextResponse.json({ error: 'Failed to move player' }, { status: 500 });
+    return handleRouteError(error, 'Failed to move player');
   }
 }
 
-// Remove player from team
 export async function DELETE(request: Request) {
   try {
-    const { searchParams } = new URL(request.url);
-    const playerId = searchParams.get('id');
-
-    if (!playerId) {
-      return NextResponse.json(
-        { error: 'Player ID required' },
-        { status: 400 }
-      );
-    }
-
-    if (USE_MOCK_DB) {
-      const result = await fileDb.removePlayerFromTeam(parseInt(playerId));
-      if (!result.success) {
-        return NextResponse.json({ error: result.error }, { status: 404 });
-      }
-      return NextResponse.json({ success: true });
-    }
-
-    // Note: Drinks are kept in the database for history
-    await sql`DELETE FROM players WHERE id = ${playerId}`;
-    return NextResponse.json({ success: true });
+    const auth = await requireServerSession();
+    const playerId = positiveInteger(new URL(request.url).searchParams.get('id'), 'id');
+    const player = await fileDb.getPlayer(playerId);
+    if (!player) return NextResponse.json({ error: 'Player not found' }, { status: 404 });
+    await requireLeagueManager(auth, player.league_id);
+    await fileDb.removePlayerFromTeam(playerId);
+    return NextResponse.json({ success: true, unassigned: true });
   } catch (error) {
-    console.error('Error removing player:', error);
-    return NextResponse.json({ error: 'Failed to remove player' }, { status: 500 });
+    return handleRouteError(error, 'Failed to remove player from team');
   }
 }

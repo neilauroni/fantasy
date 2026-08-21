@@ -9,6 +9,7 @@ interface League {
   invite_code: string;
   team_count: number;
   player_count: number;
+  is_owner?: boolean;
 }
 
 interface Team {
@@ -40,17 +41,15 @@ interface ActiveEvent {
 
 export default function AdminPage() {
   const router = useRouter();
-  const [password, setPassword] = useState('');
-  const [authenticated, setAuthenticated] = useState(false);
+  const [authorized, setAuthorized] = useState(false);
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [leagues, setLeagues] = useState<League[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [players, setPlayers] = useState<Player[]>([]);
   const [activeEvents, setActiveEvents] = useState<Record<number, ActiveEvent>>({});
   const [triggering, setTriggering] = useState<number | null>(null);
-  const [resetting, setResetting] = useState(false);
   const [message, setMessage] = useState('');
 
-  // Manage teams state
   const [selectedTeam, setSelectedTeam] = useState<number | null>(null);
   const [newPlayerName, setNewPlayerName] = useState('');
   const [editingTeamId, setEditingTeamId] = useState<number | null>(null);
@@ -58,14 +57,31 @@ export default function AdminPage() {
   const [expandedLeague, setExpandedLeague] = useState<number | null>(null);
 
   useEffect(() => {
-    if (authenticated) {
+    fetch('/api/auth/me')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (!data || data.state !== 'ready') {
+          router.push('/');
+          return;
+        }
+        if (!data.account?.isAdmin) {
+          router.push('/dashboard');
+          return;
+        }
+        setAuthorized(true);
+        setCheckingAuth(false);
+      })
+      .catch(() => router.push('/'));
+  }, [router]);
+
+  useEffect(() => {
+    if (authorized) {
       fetchAllData();
       const interval = setInterval(fetchAllData, 5000);
       return () => clearInterval(interval);
     }
-  }, [authenticated]);
+  }, [authorized]);
 
-  // Countdown timer for active events
   useEffect(() => {
     const interval = setInterval(() => {
       setActiveEvents(prev => {
@@ -89,30 +105,27 @@ export default function AdminPage() {
         fetch('/api/teams'),
         fetch('/api/players'),
       ]);
-      const leaguesData = await leaguesRes.json();
-      setLeagues(leaguesData);
-      setTeams(await teamsRes.json());
-      setPlayers(await playersRes.json());
+      if (leaguesRes.ok) setLeagues(await leaguesRes.json());
+      if (teamsRes.ok) setTeams(await teamsRes.json());
+      if (playersRes.ok) setPlayers(await playersRes.json());
 
       // Check active events for each league
+      const leaguesData = leaguesRes.ok ? await leaguesRes.clone().json() : leagues;
       for (const league of leaguesData) {
-        const eventResponse = await fetch(`/api/events/active?leagueId=${league.id}`);
-        const eventData = await eventResponse.json();
-        if (eventData && eventData.remaining_ms > 0) {
-          setActiveEvents(prev => ({ ...prev, [league.id]: eventData }));
+        try {
+          const eventResponse = await fetch(`/api/events/active?leagueId=${league.id}`);
+          if (eventResponse.ok) {
+            const eventData = await eventResponse.json();
+            if (eventData && eventData.remaining_ms > 0) {
+              setActiveEvents(prev => ({ ...prev, [league.id]: eventData }));
+            }
+          }
+        } catch {
+          // skip individual event check failures
         }
       }
     } catch (error) {
       console.error('Error fetching data:', error);
-    }
-  };
-
-  const handleLogin = () => {
-    if (password === 'twin') {
-      setAuthenticated(true);
-    } else {
-      setMessage('Wrong password');
-      setTimeout(() => setMessage(''), 2000);
     }
   };
 
@@ -126,10 +139,12 @@ export default function AdminPage() {
       });
       const data = await response.json();
 
-      if (data.already_active) {
-        setMessage(`Happy Hour is already active in this league!`);
+      if (response.status === 403) {
+        setMessage('Permission denied.');
+      } else if (data.already_active) {
+        setMessage('Happy Hour is already active in this league!');
       } else {
-        setMessage(`Happy Hour activated! Double points for 10 minutes.`);
+        setMessage('Happy Hour activated! Double points for 10 minutes.');
         setActiveEvents(prev => ({ ...prev, [leagueId]: data }));
       }
     } catch (error) {
@@ -138,31 +153,6 @@ export default function AdminPage() {
     }
 
     setTriggering(null);
-    setTimeout(() => setMessage(''), 3000);
-  };
-
-  const resetAllData = async () => {
-    if (!confirm('Are you sure you want to reset ALL data? This will delete all leagues, teams, players, and drinks.')) {
-      return;
-    }
-
-    setResetting(true);
-    try {
-      const response = await fetch('/api/admin/reset?secret=change-me-in-production', { method: 'POST' });
-      if (response.ok) {
-        setMessage('All data has been reset.');
-        setLeagues([]);
-        setTeams([]);
-        setPlayers([]);
-        setActiveEvents({});
-      } else {
-        setMessage('Failed to reset data.');
-      }
-    } catch (error) {
-      console.error('Error resetting data:', error);
-      setMessage('Failed to reset data.');
-    }
-    setResetting(false);
     setTimeout(() => setMessage(''), 3000);
   };
 
@@ -176,6 +166,8 @@ export default function AdminPage() {
       if (response.ok) {
         setMessage(`League "${leagueName}" deleted.`);
         await fetchAllData();
+      } else if (response.status === 403) {
+        setMessage('Permission denied.');
       } else {
         setMessage('Failed to delete league.');
       }
@@ -187,15 +179,17 @@ export default function AdminPage() {
   };
 
   const deleteTeam = async (teamId: number, teamName: string) => {
-    if (!confirm(`Delete team "${teamName}" and all its players and drinks?`)) {
+    if (!confirm(`Delete team "${teamName}"? Players will be unassigned.`)) {
       return;
     }
 
     try {
       const response = await fetch(`/api/teams?id=${teamId}`, { method: 'DELETE' });
       if (response.ok) {
-        setMessage(`Team "${teamName}" deleted.`);
+        setMessage(`Team "${teamName}" deleted. Players unassigned.`);
         await fetchAllData();
+      } else if (response.status === 403) {
+        setMessage('Permission denied.');
       } else {
         setMessage('Failed to delete team.');
       }
@@ -239,19 +233,21 @@ export default function AdminPage() {
   };
 
   const removePlayer = async (playerId: number, playerName: string) => {
-    if (!confirm(`Remove ${playerName}?`)) return;
+    if (!confirm(`Unassign ${playerName} from their team?`)) return;
 
     try {
       const response = await fetch(`/api/players/manage?id=${playerId}`, { method: 'DELETE' });
       if (response.ok) {
-        setMessage(`${playerName} removed.`);
+        setMessage(`${playerName} unassigned.`);
         await fetchAllData();
+      } else if (response.status === 403) {
+        setMessage('Permission denied.');
       } else {
-        setMessage('Failed to remove player.');
+        setMessage('Failed to unassign player.');
       }
     } catch (error) {
-      console.error('Error removing player:', error);
-      setMessage('Failed to remove player.');
+      console.error('Error unassigning player:', error);
+      setMessage('Failed to unassign player.');
     }
     setTimeout(() => setMessage(''), 3000);
   };
@@ -275,7 +271,8 @@ export default function AdminPage() {
         setMessage(`${playerName} moved.`);
         await fetchAllData();
       } else {
-        setMessage('Failed to move player. Check the team ID.');
+        const data = await response.json();
+        setMessage(data.error || 'Failed to move player.');
       }
     } catch (error) {
       console.error('Error moving player:', error);
@@ -304,6 +301,9 @@ export default function AdminPage() {
         setEditingTeamId(null);
         setEditingTeamName('');
         await fetchAllData();
+      } else if (response.status === 403) {
+        setMessage('Permission denied.');
+        setTimeout(() => setMessage(''), 3000);
       }
     } catch (error) {
       console.error('Error updating team name:', error);
@@ -317,103 +317,75 @@ export default function AdminPage() {
     return `${minutes}:${seconds.toString().padStart(2, '0')}`;
   };
 
-  if (!authenticated) {
+  if (checkingAuth) {
     return (
-      <div className="min-h-screen bg-espn-darker flex items-center justify-center p-4">
-        <div className="max-w-sm w-full bg-espn-dark rounded-lg shadow-xl p-8">
-          <h1 className="text-2xl font-bold text-white mb-6 text-center">Admin Console</h1>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
-            placeholder="Enter password"
-            className="w-full px-4 py-3 bg-espn-gray text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-espn-accent mb-4"
-            autoFocus
-          />
-          {message && (
-            <p className="text-red-400 text-sm text-center mb-4">{message}</p>
-          )}
-          <button
-            onClick={handleLogin}
-            className="w-full bg-espn-accent hover:bg-orange-600 text-white font-bold py-3 px-4 rounded-lg transition-colors"
-          >
-            Login
-          </button>
-          <button
-            onClick={() => router.back()}
-            className="w-full mt-3 bg-espn-gray hover:bg-espn-lightgray text-white font-bold py-3 px-4 rounded-lg transition-colors"
-          >
-            Back
-          </button>
-        </div>
+      <div className="min-h-screen bg-app-bg flex items-center justify-center">
+        <div className="text-label-secondary text-lg">Loading...</div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-espn-darker p-4">
-      <div className="max-w-2xl mx-auto">
-        <div className="flex items-center justify-between mb-6">
-          <h1 className="text-2xl font-bold text-white">Admin Console</h1>
+    <div className="min-h-screen bg-app-bg" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      <div className="max-w-2xl mx-auto px-4 pt-4 pb-8" style={{ paddingBottom: 'max(32px, env(safe-area-inset-bottom))' }}>
+        <div className="flex items-center justify-between mb-5">
+          <h1 className="text-xl font-bold text-white">Admin Console</h1>
           <button
             onClick={() => router.push('/dashboard')}
-            className="bg-espn-gray hover:bg-espn-lightgray text-white font-medium py-2 px-4 rounded-lg transition-colors text-sm"
+            className="bg-app-elevated active:opacity-80 text-white font-medium py-2 px-4 rounded-xl transition-opacity text-sm"
           >
-            Back to Dashboard
+            Dashboard
           </button>
         </div>
 
         {message && (
-          <div className={`rounded-lg p-4 mb-6 text-center font-bold ${
-            message.includes('Failed') || message.includes('Wrong') || message.includes('already taken')
-              ? 'bg-red-900 border border-red-600 text-red-200'
-              : 'bg-green-900 border border-green-600 text-green-200'
+          <div className={`rounded-2xl p-4 mb-5 text-center font-semibold text-sm ${
+            message.includes('Failed') || message.includes('denied')
+              ? 'bg-app-red/10 border border-app-red/20 text-app-red'
+              : 'bg-app-green/10 border border-app-green/20 text-app-green'
           }`}>
             {message}
           </div>
         )}
 
         {/* Happy Hour Control */}
-        <div className="bg-espn-dark rounded-lg shadow-xl overflow-hidden mb-6">
-          <div className="px-6 py-4 border-b border-espn-gray">
-            <h2 className="text-lg font-bold text-white">Happy Hour Control</h2>
-            <p className="text-gray-400 text-sm mt-1">Activate double points for 10 minutes in any league</p>
+        <div className="bg-app-card rounded-2xl overflow-hidden mb-5">
+          <div className="px-4 py-3 border-b border-app-separator">
+            <h2 className="text-base font-bold text-white">Happy Hour Control</h2>
+            <p className="text-label-tertiary text-xs mt-0.5">Activate double points for 10 minutes</p>
           </div>
 
           {leagues.length === 0 ? (
-            <div className="p-8 text-center text-gray-400">No leagues found</div>
+            <div className="p-8 text-center text-label-secondary text-sm">No leagues found</div>
           ) : (
-            <div className="divide-y divide-espn-gray">
+            <div className="divide-y divide-app-separator">
               {leagues.map((league) => {
                 const activeEvent = activeEvents[league.id];
                 const isActive = activeEvent && activeEvent.remaining_ms > 0;
 
                 return (
-                  <div key={league.id} className="px-6 py-4">
+                  <div key={league.id} className="px-4 py-3.5">
                     <div className="flex items-center justify-between">
                       <div>
-                        <div className="text-white font-bold text-lg">{league.name}</div>
-                        <div className="text-gray-400 text-sm">
+                        <div className="text-white font-semibold">{league.name}</div>
+                        <div className="text-label-tertiary text-xs">
                           {league.team_count} teams &middot; {league.player_count} players
-                          <span className="text-gray-600 ml-2 font-mono text-xs">{league.invite_code}</span>
+                          <span className="text-label-quaternary ml-2 font-mono">{league.invite_code}</span>
                         </div>
                       </div>
 
                       {isActive ? (
-                        <div className="text-center">
-                          <div className="animate-pulse-glow bg-gradient-to-r from-yellow-600 to-orange-500 text-white font-bold py-2 px-4 rounded-lg">
-                            <div className="text-xs">HAPPY HOUR ACTIVE</div>
-                            <div className="text-lg font-mono">{formatCountdown(activeEvent.remaining_ms)}</div>
-                          </div>
+                        <div className="bg-app-yellow/10 border border-app-yellow/20 text-center py-2 px-4 rounded-xl">
+                          <div className="text-app-yellow text-[10px] font-bold">ACTIVE</div>
+                          <div className="text-app-yellow text-base font-mono font-bold">{formatCountdown(activeEvent.remaining_ms)}</div>
                         </div>
                       ) : (
                         <button
                           onClick={() => triggerHappyHour(league.id)}
                           disabled={triggering === league.id}
-                          className="bg-yellow-600 hover:bg-yellow-500 disabled:bg-gray-600 text-white font-bold py-3 px-6 rounded-lg transition-colors"
+                          className="bg-app-yellow/20 active:opacity-80 disabled:opacity-40 text-app-yellow font-semibold py-2.5 px-5 rounded-xl transition-opacity text-sm"
                         >
-                          {triggering === league.id ? 'Activating...' : 'Start Happy Hour'}
+                          {triggering === league.id ? 'Starting...' : 'Start'}
                         </button>
                       )}
                     </div>
@@ -424,20 +396,20 @@ export default function AdminPage() {
           )}
         </div>
 
-        {/* Manage Leagues, Teams & Players */}
-        <div className="bg-espn-dark rounded-lg shadow-xl overflow-hidden mb-6">
-          <div className="px-6 py-4 border-b border-espn-gray">
-            <h2 className="text-lg font-bold text-white">Manage Leagues & Teams</h2>
+        {/* Manage Leagues & Teams */}
+        <div className="bg-app-card rounded-2xl overflow-hidden mb-5">
+          <div className="px-4 py-3 border-b border-app-separator">
+            <h2 className="text-base font-bold text-white">Manage Leagues & Teams</h2>
           </div>
 
           {/* Add Player */}
-          <div className="px-6 py-4 border-b border-espn-gray">
-            <h3 className="text-sm font-bold text-gray-400 uppercase mb-3">Add Player to Team</h3>
+          <div className="px-4 py-3.5 border-b border-app-separator">
+            <h3 className="text-xs font-bold text-label-tertiary uppercase mb-2.5">Add Player to Team</h3>
             <div className="flex gap-2">
               <select
                 value={selectedTeam || ''}
                 onChange={(e) => setSelectedTeam(parseInt(e.target.value))}
-                className="flex-1 px-3 py-2 bg-espn-gray text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-espn-accent text-sm"
+                className="flex-1 px-3 py-2.5 bg-app-elevated text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-app-accent text-sm"
               >
                 <option value="">Select team</option>
                 {teams.map((team) => (
@@ -452,67 +424,64 @@ export default function AdminPage() {
                 onChange={(e) => setNewPlayerName(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && addPlayer()}
                 placeholder="Player name"
-                className="flex-1 px-3 py-2 bg-espn-gray text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-espn-accent text-sm"
+                className="flex-1 px-3 py-2.5 bg-app-elevated text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-app-accent text-sm placeholder:text-label-tertiary"
               />
               <button
                 onClick={addPlayer}
-                className="bg-espn-accent hover:bg-orange-600 text-white font-bold py-2 px-4 rounded-lg transition-colors text-sm"
+                className="bg-app-accent active:opacity-80 text-white font-semibold py-2.5 px-4 rounded-xl transition-opacity text-sm"
               >
                 Add
               </button>
             </div>
           </div>
 
-          {/* Leagues with teams and players */}
+          {/* Leagues tree */}
           {leagues.length === 0 ? (
-            <div className="p-8 text-center text-gray-400">No leagues found</div>
+            <div className="p-8 text-center text-label-secondary text-sm">No leagues found</div>
           ) : (
-            <div className="divide-y divide-espn-gray">
+            <div className="divide-y divide-app-separator">
               {leagues.map((league) => {
                 const leagueTeams = teams.filter(t => t.league_id === league.id);
                 const isExpanded = expandedLeague === league.id;
 
                 return (
                   <div key={league.id}>
-                    {/* League header */}
-                    <div className="px-6 py-3 flex items-center justify-between bg-espn-darker/50">
+                    <div className="px-4 py-3 flex items-center justify-between bg-app-bg/30">
                       <button
                         onClick={() => setExpandedLeague(isExpanded ? null : league.id)}
                         className="flex-1 text-left"
                       >
-                        <div className="text-white font-bold">{league.name}</div>
-                        <div className="text-gray-500 text-xs font-mono">{league.invite_code} &middot; {leagueTeams.length} teams</div>
+                        <div className="text-white font-semibold">{league.name}</div>
+                        <div className="text-label-quaternary text-xs font-mono">{league.invite_code} &middot; {leagueTeams.length} teams</div>
                       </button>
                       <div className="flex items-center gap-2">
                         <button
                           onClick={() => setExpandedLeague(isExpanded ? null : league.id)}
-                          className="text-gray-400 hover:text-white text-sm px-2"
+                          className="text-label-tertiary text-sm px-2"
                         >
-                          {isExpanded ? '▼' : '▶'}
+                          {isExpanded ? '\u25BC' : '\u25B6'}
                         </button>
                         <button
                           onClick={() => deleteLeague(league.id, league.name)}
-                          className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-3 py-1 rounded text-xs font-bold transition-colors"
+                          className="bg-app-red/10 active:bg-app-red text-app-red active:text-white px-3 py-1 rounded-lg text-xs font-semibold transition-colors"
                         >
-                          Delete League
+                          Delete
                         </button>
                       </div>
                     </div>
 
-                    {/* Expanded: teams and players */}
                     {isExpanded && (
-                      <div className="px-6 pb-4">
+                      <div className="px-4 pb-3">
                         {leagueTeams.length === 0 ? (
-                          <div className="py-4 text-center text-gray-500 text-sm">No teams in this league</div>
+                          <div className="py-4 text-center text-label-tertiary text-sm">No teams in this league</div>
                         ) : (
-                          <div className="space-y-3 mt-3">
+                          <div className="space-y-2.5 mt-2.5">
                             {leagueTeams.map((team) => {
                               const teamPlayers = players.filter(p => p.team_id === team.id);
 
                               return (
-                                <div key={team.id} className="bg-espn-gray rounded-lg overflow-hidden">
-                                  {/* Team header */}
-                                  <div className="px-4 py-3 flex items-center justify-between">
+                                <div key={team.id} className="bg-app-elevated rounded-xl overflow-hidden">
+                                  <div className="px-3.5 py-2.5 flex items-center justify-between">
                                     {editingTeamId === team.id ? (
                                       <div className="flex-1 flex items-center gap-2">
                                         <input
@@ -520,68 +489,37 @@ export default function AdminPage() {
                                           value={editingTeamName}
                                           onChange={(e) => setEditingTeamName(e.target.value)}
                                           onKeyDown={(e) => e.key === 'Enter' && updateTeamName(team.id)}
-                                          className="flex-1 px-3 py-1 bg-espn-darker text-white rounded focus:outline-none focus:ring-2 focus:ring-espn-accent text-sm"
+                                          className="flex-1 px-3 py-1.5 bg-app-bg text-white rounded-lg focus:outline-none focus:ring-2 focus:ring-app-accent text-sm"
                                           autoFocus
                                         />
-                                        <button
-                                          onClick={() => updateTeamName(team.id)}
-                                          className="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded text-xs"
-                                        >
-                                          Save
-                                        </button>
-                                        <button
-                                          onClick={() => { setEditingTeamId(null); setEditingTeamName(''); }}
-                                          className="bg-gray-600 hover:bg-gray-700 text-white px-3 py-1 rounded text-xs"
-                                        >
-                                          Cancel
-                                        </button>
+                                        <button onClick={() => updateTeamName(team.id)} className="text-app-green text-xs font-semibold px-2">Save</button>
+                                        <button onClick={() => { setEditingTeamId(null); setEditingTeamName(''); }} className="text-label-tertiary text-xs font-semibold px-2">Cancel</button>
                                       </div>
                                     ) : (
                                       <>
                                         <div>
-                                          <span className="text-white font-bold">{team.name}</span>
-                                          <span className="text-gray-400 text-sm ml-2">{team.total_points} pts &middot; {teamPlayers.length} players</span>
+                                          <span className="text-white font-semibold text-sm">{team.name}</span>
+                                          <span className="text-label-tertiary text-xs ml-2">{team.total_points} pts &middot; {teamPlayers.length} players</span>
                                         </div>
-                                        <div className="flex items-center gap-2">
-                                          <button
-                                            onClick={() => { setEditingTeamId(team.id); setEditingTeamName(team.name); }}
-                                            className="text-blue-400 hover:text-blue-300 text-xs font-bold"
-                                          >
-                                            Rename
-                                          </button>
-                                          <button
-                                            onClick={() => deleteTeam(team.id, team.name)}
-                                            className="text-red-400 hover:text-red-300 text-xs font-bold"
-                                          >
-                                            Delete
-                                          </button>
+                                        <div className="flex items-center gap-3">
+                                          <button onClick={() => { setEditingTeamId(team.id); setEditingTeamName(team.name); }} className="text-app-blue text-xs font-semibold">Rename</button>
+                                          <button onClick={() => deleteTeam(team.id, team.name)} className="text-app-red text-xs font-semibold">Delete</button>
                                         </div>
                                       </>
                                     )}
                                   </div>
 
-                                  {/* Players */}
                                   {teamPlayers.length > 0 && (
-                                    <div className="border-t border-espn-darker/50">
+                                    <div className="border-t border-app-separator/50">
                                       {teamPlayers.map((player) => (
-                                        <div key={player.id} className="px-4 py-2 flex items-center justify-between border-b border-espn-darker/30 last:border-b-0">
+                                        <div key={player.id} className="px-3.5 py-2 flex items-center justify-between border-b border-app-separator/30 last:border-b-0">
                                           <div>
-                                            <span className="text-gray-200 text-sm">{player.name}</span>
-                                            <span className="text-gray-500 text-xs ml-2">{player.total_points} pts &middot; {player.drink_count} drinks</span>
+                                            <span className="text-label-primary text-sm">{player.name}</span>
+                                            <span className="text-label-quaternary text-xs ml-2">{player.total_points} pts &middot; {player.drink_count} drinks</span>
                                           </div>
-                                          <div className="flex items-center gap-2">
-                                            <button
-                                              onClick={() => movePlayer(player.id, player.name)}
-                                              className="text-blue-400 hover:text-blue-300 text-xs"
-                                            >
-                                              Move
-                                            </button>
-                                            <button
-                                              onClick={() => removePlayer(player.id, player.name)}
-                                              className="text-red-400 hover:text-red-300 text-xs"
-                                            >
-                                              Remove
-                                            </button>
+                                          <div className="flex items-center gap-3">
+                                            <button onClick={() => movePlayer(player.id, player.name)} className="text-app-blue text-xs">Move</button>
+                                            <button onClick={() => removePlayer(player.id, player.name)} className="text-app-red text-xs">Unassign</button>
                                           </div>
                                         </div>
                                       ))}
@@ -599,25 +537,6 @@ export default function AdminPage() {
               })}
             </div>
           )}
-        </div>
-
-        {/* Reset Data */}
-        <div className="bg-espn-dark rounded-lg shadow-xl overflow-hidden mt-6">
-          <div className="px-6 py-4 border-b border-espn-gray">
-            <h2 className="text-lg font-bold text-red-400">Danger Zone</h2>
-          </div>
-          <div className="px-6 py-4">
-            <p className="text-gray-400 text-sm mb-4">
-              This will permanently delete all leagues, teams, players, drinks, and events.
-            </p>
-            <button
-              onClick={resetAllData}
-              disabled={resetting}
-              className="bg-red-600 hover:bg-red-500 disabled:bg-gray-600 text-white font-bold py-3 px-6 rounded-lg transition-colors"
-            >
-              {resetting ? 'Resetting...' : 'Reset All Data'}
-            </button>
-          </div>
         </div>
       </div>
     </div>

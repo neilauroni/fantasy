@@ -1,39 +1,23 @@
 import { NextResponse } from 'next/server';
-import { sql } from '@vercel/postgres';
-import { USE_MOCK_DB } from '@/lib/db-config';
+import { requireServerSession } from '@/lib/auth';
+import { ApiError, handleRouteError, readJsonObject, requiredString } from '@/lib/api';
+import { INVITE_CODE_PATTERN } from '@/lib/constants';
 import { fileDb } from '@/lib/file-db';
 
 export async function POST(request: Request) {
   try {
-    const { invite_code } = await request.json();
-
-    if (!invite_code || !invite_code.trim()) {
-      return NextResponse.json({ error: 'Invite code is required' }, { status: 400 });
+    const auth = await requireServerSession();
+    const body = await readJsonObject(request);
+    const code = requiredString(body.invite_code, 'Invite code', { min: 6, max: 6 }).toUpperCase();
+    if (!INVITE_CODE_PATTERN.test(code)) {
+      throw new ApiError(400, 'Invite code has an invalid format', 'INVALID_INPUT');
     }
-
-    const code = invite_code.trim().toUpperCase();
-
-    if (USE_MOCK_DB) {
-      const league = await fileDb.joinLeague(code);
-      if (!league) {
-        return NextResponse.json({ error: 'Invalid invite code' }, { status: 404 });
-      }
-      return NextResponse.json(league);
-    }
-
-    const result = await sql`
-      SELECT id, name, invite_code, created_at
-      FROM leagues
-      WHERE invite_code = ${code}
-    `;
-
-    if (result.rows.length === 0) {
-      return NextResponse.json({ error: 'Invalid invite code' }, { status: 404 });
-    }
-
-    return NextResponse.json(result.rows[0]);
+    const league = await fileDb.beginJoinLeague(code, auth.account.id, auth.token);
+    if (league === 'already-member') throw new ApiError(409, 'You already belong to that league', 'ALREADY_MEMBER');
+    if (!league) return NextResponse.json({ error: 'Invalid invite code' }, { status: 404 });
+    const { owner_account_id: _ownerAccountId, ...safe } = league;
+    return NextResponse.json({ ...safe, is_owner: false });
   } catch (error) {
-    console.error('Error joining league:', error);
-    return NextResponse.json({ error: 'Failed to join league' }, { status: 500 });
+    return handleRouteError(error, 'Failed to join league');
   }
 }

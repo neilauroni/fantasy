@@ -1,30 +1,20 @@
 import { NextResponse } from 'next/server';
+import { buildAuthState, requireServerSession } from '@/lib/auth';
+import { ApiError, handleRouteError, positiveInteger, readJsonObject } from '@/lib/api';
 import { fileDb } from '@/lib/file-db';
-import { getServerSession } from '@/lib/auth';
 
+/** @deprecated Use POST /api/auth/select-league with leagueId. */
 export async function POST(request: Request) {
   try {
-    const auth = await getServerSession();
-    if (!auth) {
-      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
-    }
-
-    const { playerId } = await request.json();
-    if (!playerId) {
-      return NextResponse.json({ error: 'Player ID required' }, { status: 400 });
-    }
-
-    // Verify this player belongs to this account
-    const players = await fileDb.getPlayersByAccountId(auth.session.accountId);
-    const owned = players.find(p => p.id === playerId);
-    if (!owned) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 403 });
-    }
-
-    await fileDb.updateSessionPlayer(auth.token, playerId);
-    return NextResponse.json({ success: true });
+    const auth = await requireServerSession();
+    const body = await readJsonObject(request);
+    const playerId = positiveInteger(body.playerId, 'playerId');
+    const selected = await fileDb.selectAccountPlayer(auth.token, auth.account.id, playerId);
+    if (!selected) throw new ApiError(403, 'That player does not belong to this account', 'FORBIDDEN');
+    auth.session.playerId = selected;
+    auth.session.pendingLeagueId = null;
+    return NextResponse.json({ success: true, ...(await buildAuthState(auth)) });
   } catch (error) {
-    console.error('Select player error:', error);
-    return NextResponse.json({ error: 'Failed to select player' }, { status: 500 });
+    return handleRouteError(error, 'Failed to select player');
   }
 }

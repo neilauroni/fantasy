@@ -50,13 +50,13 @@ if [ $? -eq 0 ]; then
     echo ""
     echo "📋 Next steps:"
     echo "1. Visit your deployment URL"
-    echo "2. Go to /api/init-db to initialize the database"
+    echo "2. Verify login, league selection, and dashboard access"
     echo "3. Create your first team!"
     echo ""
-    echo "💡 To set up Vercel Postgres:"
-    echo "   - Go to Vercel Dashboard → Storage → Create Database → Postgres"
-    echo "   - The POSTGRES_URL will be automatically added to your environment"
-    echo "   - Visit /api/init-db to create tables"
+    echo "💡 Database setup:"
+    echo "   - Configure DATABASE_URL with a Neon Postgres connection string"
+    echo "   - Apply schema.sql for a new database"
+    echo "   - For an existing database, review migrations/000_preflight.sql before 001_backend_integrity.sql"
 else
     echo "❌ Deployment failed. Check the error messages above."
     exit 1

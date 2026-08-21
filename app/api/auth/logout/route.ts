@@ -1,18 +1,17 @@
-import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
+import { NextResponse } from 'next/server';
+import { clearSessionCookie } from '@/lib/auth';
+import { handleRouteError } from '@/lib/api';
 import { fileDb } from '@/lib/file-db';
 
 export async function POST() {
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get('session')?.value;
-    if (token) {
-      await fileDb.deleteSession(token);
-      cookieStore.delete('session');
-    }
+    const token = (await cookies()).get('session')?.value;
+    if (token) await fileDb.deleteSession(token);
+    await clearSessionCookie();
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Logout error:', error);
-    return NextResponse.json({ error: 'Logout failed' }, { status: 500 });
+    await clearSessionCookie();
+    return handleRouteError(error, 'Logout failed');
   }
 }
