@@ -38,3 +38,6 @@ next-env.d.ts
 
 # local database
 /data/db.json
+
+# local DB backups (contain password hashes) — never commit
+backup-*.json

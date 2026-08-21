@@ -285,6 +285,11 @@ export default function DashboardPage() {
     }
   };
 
+  // The recent-drinks query returns the literal 'No team' for an unrostered
+  // player, so a falsy check alone never catches free agents.
+  const teamLabel = (name: string | null | undefined): string =>
+    !name || name === 'No team' ? 'Free Agent' : name;
+
   const drinkEmoji: Record<string, string> = {
     beer: '\u{1F37A}',
     wine: '\u{1F378}',
@@ -409,7 +414,7 @@ export default function DashboardPage() {
                   {recentDrinks.map((drink) => (
                     <span key={`a-${drink.id}`} className="inline-flex items-center px-3 py-1.5 text-xs">
                       <span className="mr-1.5">{drinkEmoji[drink.drink_type] || drinkEmoji.beer}</span>
-                      <span className="text-app-accent font-semibold uppercase mr-1.5">{drink.team_name || 'Free Agent'}</span>
+                      <span className="text-app-accent font-semibold uppercase mr-1.5">{teamLabel(drink.team_name)}</span>
                       <span className="text-label-secondary">{getTickerLine(drink)}</span>
                       <span className="text-label-quaternary mx-3">|</span>
                     </span>
@@ -419,7 +424,7 @@ export default function DashboardPage() {
                   {recentDrinks.map((drink) => (
                     <span key={`b-${drink.id}`} className="inline-flex items-center px-3 py-1.5 text-xs">
                       <span className="mr-1.5">{drinkEmoji[drink.drink_type] || drinkEmoji.beer}</span>
-                      <span className="text-app-accent font-semibold uppercase mr-1.5">{drink.team_name || 'Free Agent'}</span>
+                      <span className="text-app-accent font-semibold uppercase mr-1.5">{teamLabel(drink.team_name)}</span>
                       <span className="text-label-secondary">{getTickerLine(drink)}</span>
                       <span className="text-label-quaternary mx-3">|</span>
                     </span>
