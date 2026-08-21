@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { buildAuthState, setSessionCookie } from '@/lib/auth';
 import { handleRouteError, readJsonObject, requiredString } from '@/lib/api';
+import { SESSION_MAX_AGE_SECONDS } from '@/lib/constants';
 import { fileDb } from '@/lib/file-db';
 
 const DUMMY_PASSWORD_HASH = '$2b$10$C6UzMDM.H6dfI/f/IKxGhuoJRw4QyF9NAzbxm9vIaQK5Qx5F5wCcu';
@@ -26,6 +27,7 @@ export async function POST(request: Request) {
     const oldToken = (await cookies()).get('session')?.value;
     const token = await fileDb.replaceSession(account.id, selectedPlayerId, oldToken);
     await setSessionCookie(token);
+    const now = new Date();
 
     const state = await buildAuthState({
       token,
@@ -34,7 +36,11 @@ export async function POST(request: Request) {
         accountId: account.id,
         playerId: selectedPlayerId,
         pendingLeagueId: null,
-        createdAt: new Date().toISOString(),
+        createdAt: now.toISOString(),
+        lastSeenAt: now.toISOString(),
+        expiresAt: new Date(now.getTime() + SESSION_MAX_AGE_SECONDS * 1000).toISOString(),
+        manageUnlockedUntil: null,
+        refreshCookie: false,
       },
     });
     return NextResponse.json(state);

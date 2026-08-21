@@ -21,6 +21,11 @@ export async function POST(request: Request) {
     const body = await readJsonObject(request);
     const playerName = requiredString(body.playerName, 'Player name', { max: 80 });
     const leagueId = positiveInteger(body.leagueId, 'leagueId');
+    const existing = await fileDb.getPlayerByAccountAndLeague(auth.account.id, leagueId);
+    if (existing) {
+      await fileDb.selectAccountLeague(auth.token, auth.account.id, leagueId);
+      return NextResponse.json({ ...existing, already_member: true });
+    }
     const player = await fileDb.joinLeagueWithoutTeam(leagueId, playerName, auth.account.id, auth.token);
     if (!player) throw new ApiError(409, 'Unable to join: membership or player name already exists', 'CONFLICT');
     return NextResponse.json(player, { status: 201 });

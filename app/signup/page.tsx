@@ -3,15 +3,6 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 
-interface LeagueInfo {
-  id: number;
-  name: string;
-  invite_code?: string;
-  inviteCode?: string;
-  team_count?: number;
-  player_count?: number;
-}
-
 interface LeagueOption {
   id: number;
   name: string;
@@ -26,11 +17,7 @@ type Mode =
   | 'choose-league'
   | 'league-choice'
   | 'join-league'
-  | 'create-league'
-  | 'signup-name'
-  | 'team-choice'
-  | 'join-team'
-  | 'signup-team';
+  | 'create-league';
 
 export default function SignupPage() {
   const router = useRouter();
@@ -46,18 +33,9 @@ export default function SignupPage() {
   // Multi-league selection
   const [leagueOptions, setLeagueOptions] = useState<LeagueOption[]>([]);
 
-  const [playerName, setPlayerName] = useState('');
-  const [teamName, setTeamName] = useState('');
-  const [teammates, setTeammates] = useState<string[]>([]);
-
-  const [selectedLeague, setSelectedLeague] = useState<LeagueInfo | null>(null);
   const [leagueName, setLeagueName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
   const [leagueError, setLeagueError] = useState('');
-  const [leagueTeams, setLeagueTeams] = useState<any[]>([]);
-
-  // Account info
-  const [isAdmin, setIsAdmin] = useState(false);
 
   useEffect(() => {
     handleAuthCheck();
@@ -77,12 +55,12 @@ export default function SignupPage() {
     }
   };
 
+  // Joining or creating a league now returns a `ready` state with an
+  // account-linked free-agent player, so there is no second signup stage.
   const routeOnAuthState = (data: any) => {
-    if (data.account?.isAdmin) setIsAdmin(true);
-
     switch (data.state) {
       case 'ready':
-        router.push('/dashboard');
+        router.replace('/dashboard');
         return;
 
       case 'choose_league':
@@ -92,16 +70,7 @@ export default function SignupPage() {
         return;
 
       case 'onboarding':
-        if (data.pendingLeague) {
-          setSelectedLeague({
-            id: data.pendingLeague.id,
-            name: data.pendingLeague.name,
-            inviteCode: data.pendingLeague.inviteCode,
-          });
-          setMode('signup-name');
-        } else {
-          setMode('league-choice');
-        }
+        setMode('league-choice');
         setCheckingSession(false);
         return;
 
@@ -168,6 +137,25 @@ export default function SignupPage() {
     }
   };
 
+  const handleSignOut = async () => {
+    setLoading(true);
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // sign out locally regardless
+    }
+    setLeagueOptions([]);
+    setUsername('');
+    setPassword('');
+    setConfirmPassword('');
+    setAuthError('');
+    setLeagueError('');
+    setInviteCode('');
+    setLeagueName('');
+    setMode('auth');
+    setLoading(false);
+  };
+
   const handleSelectLeague = async (leagueId: number) => {
     setLoading(true);
     try {
@@ -177,7 +165,7 @@ export default function SignupPage() {
         body: JSON.stringify({ leagueId }),
       });
       if (res.ok) {
-        router.push('/dashboard');
+        router.replace('/dashboard');
       } else {
         const data = await res.json();
         setAuthError(data.error || 'Failed to select league');
@@ -203,8 +191,7 @@ export default function SignupPage() {
       const data = await response.json();
 
       if (response.ok) {
-        setSelectedLeague(data);
-        setMode('signup-name');
+        routeOnAuthState(data);
       } else if (response.status === 409) {
         setLeagueError(data.error || 'You are already a member of this league.');
       } else {
@@ -220,6 +207,7 @@ export default function SignupPage() {
   const handleCreateLeague = async () => {
     if (!leagueName.trim()) return;
     setLoading(true);
+    setLeagueError('');
 
     try {
       const response = await fetch('/api/leagues', {
@@ -230,117 +218,18 @@ export default function SignupPage() {
       const data = await response.json();
 
       if (response.ok) {
-        setSelectedLeague(data);
-        setMode('signup-name');
+        routeOnAuthState(data);
       } else {
-        alert(data.error || 'Failed to create league');
+        setLeagueError(data.error || 'Failed to create league');
       }
     } catch {
-      alert('An error occurred');
-    }
-
-    setLoading(false);
-  };
-
-  const fetchLeagueTeams = async () => {
-    if (!selectedLeague) return;
-    setLoading(true);
-    try {
-      const response = await fetch(`/api/teams?leagueId=${selectedLeague.id}`);
-      const teams = await response.json();
-      setLeagueTeams(Array.isArray(teams) ? teams : []);
-      setMode('join-team');
-    } catch {
-      // ignore
-    }
-    setLoading(false);
-  };
-
-  const handleJoinExistingTeam = async (teamId: number) => {
-    if (!playerName.trim() || !selectedLeague) return;
-    setLoading(true);
-
-    try {
-      const response = await fetch('/api/teams/manage', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ teamId, playerName: playerName.trim() }),
-      });
-
-      if (response.ok) {
-        router.push('/dashboard');
-      } else {
-        const data = await response.json();
-        alert(data.error || 'Failed to join team');
-      }
-    } catch {
-      alert('An error occurred');
-    }
-
-    setLoading(false);
-  };
-
-  const handleJoinWithoutTeam = async () => {
-    if (!playerName.trim() || !selectedLeague) return;
-    setLoading(true);
-    try {
-      const response = await fetch('/api/players', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ playerName: playerName.trim(), leagueId: selectedLeague.id }),
-      });
-      if (response.ok) {
-        router.push('/dashboard');
-      } else {
-        const data = await response.json();
-        alert(data.error || 'Failed to join league');
-      }
-    } catch {
-      alert('An error occurred');
-    }
-    setLoading(false);
-  };
-
-  const handleAddTeammate = () => setTeammates([...teammates, '']);
-  const handleRemoveTeammate = (index: number) => setTeammates(teammates.filter((_, i) => i !== index));
-  const handleTeammateChange = (index: number, value: string) => {
-    const updated = [...teammates];
-    updated[index] = value;
-    setTeammates(updated);
-  };
-
-  const handleSubmit = async () => {
-    if (!selectedLeague) return;
-    setLoading(true);
-
-    const allPlayers = [playerName, ...teammates.filter(t => t.trim())];
-
-    try {
-      const response = await fetch('/api/teams', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: teamName,
-          players: allPlayers,
-          league_id: selectedLeague.id,
-        }),
-      });
-
-      if (response.ok) {
-        router.push('/dashboard');
-      } else {
-        const data = await response.json();
-        alert(data.error || 'Failed to create team');
-      }
-    } catch {
-      alert('An error occurred');
+      setLeagueError('An error occurred. Please try again.');
     }
 
     setLoading(false);
   };
 
   const goBackToLeagueChoice = () => {
-    setSelectedLeague(null);
     setLeagueError('');
     setInviteCode('');
     setLeagueName('');
@@ -354,8 +243,6 @@ export default function SignupPage() {
       </div>
     );
   }
-
-  const leagueCode = selectedLeague?.invite_code || selectedLeague?.inviteCode;
 
   return (
     <div className="min-h-screen bg-app-bg flex items-center justify-center p-5" style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
@@ -374,6 +261,10 @@ export default function SignupPage() {
               <label className="block text-sm font-medium text-label-secondary mb-2">Username</label>
               <input
                 type="text"
+                name="username"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
                 value={username}
                 onChange={e => { setUsername(e.target.value); setAuthError(''); }}
                 onKeyDown={e => e.key === 'Enter' && handleLogin()}
@@ -385,6 +276,8 @@ export default function SignupPage() {
               <label className="block text-sm font-medium text-label-secondary mb-2">Password</label>
               <input
                 type="password"
+                name="password"
+                autoComplete="current-password"
                 value={password}
                 onChange={e => { setPassword(e.target.value); setAuthError(''); }}
                 onKeyDown={e => e.key === 'Enter' && handleLogin()}
@@ -419,16 +312,25 @@ export default function SignupPage() {
               <label className="block text-sm font-medium text-label-secondary mb-2">Username</label>
               <input
                 type="text"
+                name="username"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
                 value={username}
                 onChange={e => { setUsername(e.target.value); setAuthError(''); }}
                 placeholder="Choose a username"
                 className="w-full px-4 py-3.5 bg-app-elevated text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-app-accent placeholder:text-label-tertiary"
               />
+              <p className="text-label-tertiary text-xs mt-2">
+                This is also how you&apos;ll appear on the leaderboard.
+              </p>
             </div>
             <div>
               <label className="block text-sm font-medium text-label-secondary mb-2">Password</label>
               <input
                 type="password"
+                name="new-password"
+                autoComplete="new-password"
                 value={password}
                 onChange={e => { setPassword(e.target.value); setAuthError(''); }}
                 placeholder="At least 6 characters"
@@ -439,6 +341,8 @@ export default function SignupPage() {
               <label className="block text-sm font-medium text-label-secondary mb-2">Confirm Password</label>
               <input
                 type="password"
+                name="confirm-password"
+                autoComplete="new-password"
                 value={confirmPassword}
                 onChange={e => { setConfirmPassword(e.target.value); setAuthError(''); }}
                 onKeyDown={e => e.key === 'Enter' && handleRegister()}
@@ -481,7 +385,7 @@ export default function SignupPage() {
                     <div className="flex justify-between items-center">
                       <div>
                         <div className="text-white font-medium">{league.name}</div>
-                        <div className="text-label-secondary text-sm">{league.teamName}</div>
+                        <div className="text-label-secondary text-sm">{league.teamName || 'Free Agent'}</div>
                       </div>
                       <div className="text-app-accent font-bold">
                         {league.totalPoints} pts
@@ -499,8 +403,9 @@ export default function SignupPage() {
               Join Another League
             </button>
             <button
-              onClick={() => setMode('auth')}
-              className="w-full bg-app-elevated active:opacity-80 text-label-secondary font-semibold py-3.5 px-4 rounded-xl transition-opacity"
+              onClick={handleSignOut}
+              disabled={loading}
+              className="w-full bg-app-elevated active:opacity-80 disabled:opacity-40 text-label-secondary font-semibold py-3.5 px-4 rounded-xl transition-opacity"
             >
               Sign Out
             </button>
@@ -511,7 +416,8 @@ export default function SignupPage() {
         {mode === 'league-choice' && (
           <div className="space-y-3">
             <p className="text-label-secondary text-sm text-center mb-3">
-              Join or create a league to get started
+              Join or create a league to get started. You&apos;ll enter as a free
+              agent and can be picked up by a team.
             </p>
             <button
               onClick={() => setMode('join-league')}
@@ -525,6 +431,14 @@ export default function SignupPage() {
             >
               Create a League
             </button>
+            {leagueOptions.length > 0 && (
+              <button
+                onClick={() => { setLeagueError(''); setMode('choose-league'); }}
+                className="w-full bg-app-elevated active:opacity-80 text-label-secondary font-semibold py-3.5 px-4 rounded-xl transition-opacity"
+              >
+                Back to My Leagues
+              </button>
+            )}
           </div>
         )}
 
@@ -542,8 +456,12 @@ export default function SignupPage() {
                   setInviteCode(e.target.value.toUpperCase());
                   setLeagueError('');
                 }}
+                onKeyDown={(e) => e.key === 'Enter' && handleJoinLeague()}
                 placeholder="e.g. ABC123"
                 maxLength={6}
+                autoComplete="off"
+                autoCapitalize="characters"
+                autoCorrect="off"
                 className="w-full px-4 py-3.5 bg-app-elevated text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-app-accent text-center text-2xl tracking-widest uppercase placeholder:text-label-tertiary placeholder:text-base placeholder:tracking-normal"
               />
               {leagueError && (
@@ -578,10 +496,14 @@ export default function SignupPage() {
               <input
                 type="text"
                 value={leagueName}
-                onChange={(e) => setLeagueName(e.target.value)}
+                onChange={(e) => { setLeagueName(e.target.value); setLeagueError(''); }}
+                onKeyDown={(e) => e.key === 'Enter' && handleCreateLeague()}
                 placeholder="Enter league name"
                 className="w-full px-4 py-3.5 bg-app-elevated text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-app-accent placeholder:text-label-tertiary"
               />
+              {leagueError && (
+                <p className="text-app-red text-sm mt-2">{leagueError}</p>
+              )}
             </div>
             <div className="flex gap-3">
               <button
@@ -596,211 +518,6 @@ export default function SignupPage() {
                 className="flex-1 bg-app-green active:opacity-80 disabled:opacity-40 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
               >
                 {loading ? 'Creating...' : 'Create League'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Signup Step 1: Your Name */}
-        {mode === 'signup-name' && (
-          <div className="space-y-5">
-            {selectedLeague && (
-              <div className="bg-app-elevated rounded-xl p-3 text-center">
-                <div className="text-label-tertiary text-xs">League</div>
-                <div className="text-white font-semibold">{selectedLeague.name}</div>
-                {leagueCode && (
-                  <div className="text-label-quaternary text-xs font-mono mt-1">
-                    Code: {leagueCode}
-                  </div>
-                )}
-              </div>
-            )}
-            <div>
-              <label className="block text-sm font-medium text-label-secondary mb-2">
-                Your Display Name
-              </label>
-              <input
-                type="text"
-                value={playerName}
-                onChange={(e) => setPlayerName(e.target.value)}
-                placeholder="How you'll appear in the league"
-                className="w-full px-4 py-3.5 bg-app-elevated text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-app-accent placeholder:text-label-tertiary"
-              />
-            </div>
-            <div className="flex gap-3">
-              <button
-                onClick={goBackToLeagueChoice}
-                className="flex-1 bg-app-elevated active:opacity-80 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
-              >
-                Back
-              </button>
-              <button
-                onClick={() => playerName.trim() && setMode('team-choice')}
-                disabled={!playerName.trim()}
-                className="flex-1 bg-app-accent active:opacity-80 disabled:opacity-40 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
-              >
-                Continue
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Team Choice: Create or Join */}
-        {mode === 'team-choice' && (
-          <div className="space-y-3">
-            {selectedLeague && (
-              <div className="bg-app-elevated rounded-xl p-3 text-center mb-2">
-                <div className="text-label-tertiary text-xs">League</div>
-                <div className="text-white font-semibold">{selectedLeague.name}</div>
-              </div>
-            )}
-            <p className="text-label-secondary text-center text-sm">
-              Hi <span className="text-white font-semibold">{playerName}</span>, how do you want to join?
-            </p>
-            <button
-              onClick={() => setMode('signup-team')}
-              className="w-full bg-app-accent active:opacity-80 text-white font-semibold py-4 px-4 rounded-xl transition-opacity"
-            >
-              Create a New Team
-            </button>
-            <button
-              onClick={fetchLeagueTeams}
-              disabled={loading}
-              className="w-full bg-app-blue active:opacity-80 disabled:opacity-40 text-white font-semibold py-4 px-4 rounded-xl transition-opacity"
-            >
-              {loading ? 'Loading...' : 'Join an Existing Team'}
-            </button>
-            <button
-              onClick={handleJoinWithoutTeam}
-              disabled={loading}
-              className="w-full bg-app-elevated active:bg-app-tertiary disabled:opacity-50 text-white font-semibold py-4 px-4 rounded-xl transition-colors"
-            >
-              {loading ? 'Joining...' : 'Join without a team'}
-            </button>
-            <button
-              onClick={() => setMode('signup-name')}
-              className="w-full bg-app-elevated active:opacity-80 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
-            >
-              Back
-            </button>
-          </div>
-        )}
-
-        {/* Join Existing Team */}
-        {mode === 'join-team' && (
-          <div className="space-y-4">
-            {selectedLeague && (
-              <div className="bg-app-elevated rounded-xl p-3 text-center">
-                <div className="text-label-tertiary text-xs">League</div>
-                <div className="text-white font-semibold">{selectedLeague.name}</div>
-              </div>
-            )}
-            <div>
-              <label className="block text-sm font-medium text-label-secondary mb-3">
-                Select a Team to Join
-              </label>
-              <div className="space-y-2 max-h-96 overflow-y-auto">
-                {leagueTeams.length === 0 ? (
-                  <p className="text-label-secondary text-center py-4 text-sm">
-                    No teams in this league yet. Go back and create one!
-                  </p>
-                ) : (
-                  leagueTeams.map((team: any) => (
-                    <button
-                      key={team.id}
-                      onClick={() => handleJoinExistingTeam(team.id)}
-                      disabled={loading}
-                      className="w-full bg-app-elevated active:bg-app-tertiary disabled:opacity-50 text-left px-4 py-3.5 rounded-xl transition-colors"
-                    >
-                      <div className="flex justify-between items-center">
-                        <div>
-                          <div className="text-white font-medium">{team.name}</div>
-                          <div className="text-label-secondary text-sm">
-                            {Number(team.player_count) || 0} players
-                          </div>
-                        </div>
-                        <div className="text-app-accent font-bold">
-                          {team.total_points || 0} pts
-                        </div>
-                      </div>
-                    </button>
-                  ))
-                )}
-              </div>
-            </div>
-            <button
-              onClick={() => setMode('team-choice')}
-              className="w-full bg-app-elevated active:opacity-80 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
-            >
-              Back
-            </button>
-          </div>
-        )}
-
-        {/* Signup Step 2: Team Details */}
-        {mode === 'signup-team' && (
-          <div className="space-y-5">
-            {selectedLeague && (
-              <div className="bg-app-elevated rounded-xl p-3 text-center">
-                <div className="text-label-tertiary text-xs">League</div>
-                <div className="text-white font-semibold">{selectedLeague.name}</div>
-              </div>
-            )}
-            <div>
-              <label className="block text-sm font-medium text-label-secondary mb-2">
-                Team Name
-              </label>
-              <input
-                type="text"
-                value={teamName}
-                onChange={(e) => setTeamName(e.target.value)}
-                placeholder="Enter team name"
-                className="w-full px-4 py-3.5 bg-app-elevated text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-app-accent placeholder:text-label-tertiary"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-label-secondary mb-2">
-                Teammates
-              </label>
-              {teammates.map((teammate, index) => (
-                <div key={index} className="flex gap-2 mb-3">
-                  <input
-                    type="text"
-                    value={teammate}
-                    onChange={(e) => handleTeammateChange(index, e.target.value)}
-                    placeholder={`Teammate ${index + 1}`}
-                    className="flex-1 px-4 py-3.5 bg-app-elevated text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-app-accent placeholder:text-label-tertiary"
-                  />
-                  <button
-                    onClick={() => handleRemoveTeammate(index)}
-                    className="px-3.5 py-3.5 bg-app-elevated active:bg-app-red text-label-tertiary active:text-white rounded-xl transition-colors"
-                  >
-                    &times;
-                  </button>
-                </div>
-              ))}
-              <button
-                onClick={handleAddTeammate}
-                className="text-app-accent text-sm font-medium"
-              >
-                + Add Teammate
-              </button>
-            </div>
-
-            <div className="flex gap-3">
-              <button
-                onClick={() => setMode('team-choice')}
-                className="flex-1 bg-app-elevated active:opacity-80 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
-              >
-                Back
-              </button>
-              <button
-                onClick={handleSubmit}
-                disabled={!teamName.trim() || loading}
-                className="flex-1 bg-app-accent active:opacity-80 disabled:opacity-40 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
-              >
-                {loading ? 'Creating...' : 'Create Team'}
               </button>
             </div>
           </div>

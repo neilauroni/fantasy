@@ -4,6 +4,8 @@ Do not run migrations against an unidentified database. Take a restorable Neon s
 
 ## Existing database
 
+### Establish backend integrity (migration 001)
+
 1. Run `000_preflight.sql`. Every result set must be empty.
 2. Resolve reported duplicates manually. Preserve drink rows; for duplicate account/league personas, keep one canonical owned player and set `account_id = NULL` on the others.
 3. Review which existing account should own each league. Migration `001` defaults to the account attached to the lowest player id in that league.
@@ -14,12 +16,22 @@ Do not run migrations against an unidentified database. Take a restorable Neon s
    UPDATE accounts SET is_admin = TRUE WHERE id = <reviewed_account_id>;
    ```
 
-6. Deploy the backend and the UI contract in `BACKEND_HANDOFF.md` together.
+6. Continue with migration 002 below before deploying a backend that requires registered memberships.
+
+### Require registered memberships and persistent sessions (migration 002)
+
+1. Confirm migration `001_backend_integrity` is recorded in `schema_migrations`.
+2. Run `002_preflight.sql`. It reports every player that is not linked to a registered account, together with league, team, and drink history. The result must be empty before continuing.
+3. Resolve every reported player manually. Never attach a player to an account merely because their names match. Preserve drink history and verify the existing one-persona-per-account-per-league constraint before assigning an `account_id`.
+4. Apply `002_registered_memberships_and_sessions.sql` in one operation. It is transactional and refuses to run while any unregistered player remains.
+5. Deploy the matching backend and frontend contracts together. The old backend can create players without accounts, so it must not continue accepting writes after migration 002 is applied.
+
+Migration 002 keeps sessions that had already passed the old 30-day lifetime expired. Sessions that were still valid when the migration began receive a new 180-day expiry.
 
 ## Fresh database
 
-Apply `schema.sql`; do not also apply migration `001`.
+Apply `schema.sql`; do not also apply migrations `001` or `002`.
 
 ## Rollback
 
-Prefer rolling back application code while leaving the compatible columns, indexes, and canonical league backfill in place. If the migration itself must be reversed, restore the Neon snapshot/branch. Do not attempt to split or recreate identities after new writes have been accepted.
+Migration 002 makes `players.account_id` mandatory and changes account deletion to `RESTRICT`; the old backend is not write-compatible with that invariant. Restore the Neon snapshot/branch if migration 002 itself must be reversed. Do not make `account_id` nullable again or detach identities after new writes have been accepted.

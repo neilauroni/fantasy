@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { requireLeagueManager, requireServerSession, resolveLeagueScope } from '@/lib/auth';
-import { ApiError, handleRouteError, optionalPositiveInteger, positiveInteger, readJsonObject, requiredString, stringArray } from '@/lib/api';
+import { requireManageAccess, requireServerSession, resolveLeagueScope } from '@/lib/auth';
+import { ApiError, handleRouteError, optionalPositiveInteger, positiveInteger, readJsonObject, requiredString } from '@/lib/api';
 import { fileDb } from '@/lib/file-db';
 
 export async function GET(request: Request) {
@@ -20,12 +20,17 @@ export async function POST(request: Request) {
     const auth = await requireServerSession();
     const body = await readJsonObject(request);
     const name = requiredString(body.name, 'Team name', { max: 80 });
-    const players = stringArray(body.players, 'players', { minItems: 1, maxItems: 50, maxLength: 80 });
-    const leagueId = positiveInteger(body.league_id, 'league_id');
-    const team = await fileDb.createTeamForOnboarding(name, players, leagueId, auth.account.id, auth.token);
-    if (!team) {
-      throw new ApiError(409, 'Unable to create team: membership or player name already exists', 'CONFLICT');
+    if (body.players !== undefined && (!Array.isArray(body.players) || body.players.length > 0)) {
+      throw new ApiError(
+        400,
+        'Teams must be created empty; assign registered league members by playerId',
+        'REGISTERED_PLAYER_REQUIRED',
+      );
     }
+    const leagueId = positiveInteger(body.leagueId ?? body.league_id, 'leagueId');
+    await requireManageAccess(auth, leagueId);
+    const team = await fileDb.createTeam(name, leagueId);
+    if (!team) return NextResponse.json({ error: 'League not found' }, { status: 404 });
     return NextResponse.json(team, { status: 201 });
   } catch (error) {
     return handleRouteError(error, 'Failed to create team');
@@ -38,7 +43,7 @@ export async function DELETE(request: Request) {
     const teamId = positiveInteger(new URL(request.url).searchParams.get('id'), 'id');
     const team = await fileDb.getTeam(teamId);
     if (!team) return NextResponse.json({ error: 'Team not found' }, { status: 404 });
-    await requireLeagueManager(auth, Number(team.league_id));
+    await requireManageAccess(auth, Number(team.league_id));
     await fileDb.deleteTeam(teamId);
     return NextResponse.json({ success: true, playersUnassigned: true });
   } catch (error) {

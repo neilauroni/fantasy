@@ -1,6 +1,6 @@
 -- Canonical schema for a fresh Neon database.
--- Existing databases must apply migrations/000_preflight.sql and
--- migrations/001_backend_integrity.sql instead of re-running this file.
+-- Existing databases must apply the reviewed migrations in migrations/ through
+-- 002_registered_memberships_and_sessions.sql instead of re-running this file.
 
 CREATE TABLE IF NOT EXISTS accounts (
   id            SERIAL PRIMARY KEY,
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS players (
   team_id      INTEGER,
   league_id    INTEGER NOT NULL REFERENCES leagues(id) ON DELETE CASCADE,
   phone_number TEXT NOT NULL DEFAULT '',
-  account_id   INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+  account_id   INTEGER NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
   CONSTRAINT players_team_league_fk
     FOREIGN KEY (team_id, league_id) REFERENCES teams(id, league_id)
 );
@@ -70,11 +70,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS drinks_player_request_unique
   ON drinks (player_id, request_id) WHERE request_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS sessions (
-  token             UUID PRIMARY KEY,
-  account_id        INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  player_id         INTEGER REFERENCES players(id) ON DELETE SET NULL,
-  pending_league_id INTEGER REFERENCES leagues(id) ON DELETE SET NULL,
-  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  token                 UUID PRIMARY KEY,
+  account_id            INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  player_id             INTEGER REFERENCES players(id) ON DELETE SET NULL,
+  pending_league_id     INTEGER REFERENCES leagues(id) ON DELETE SET NULL,
+  created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_seen_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at            TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '180 days'),
+  manage_unlocked_until TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS teams_league_idx ON teams (league_id);
@@ -86,6 +89,7 @@ CREATE INDEX IF NOT EXISTS events_league_time_idx ON events (league_id, started_
 CREATE INDEX IF NOT EXISTS sessions_account_idx ON sessions (account_id);
 CREATE INDEX IF NOT EXISTS sessions_player_idx ON sessions (player_id);
 CREATE INDEX IF NOT EXISTS sessions_created_idx ON sessions (created_at);
+CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions (expires_at);
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version    TEXT PRIMARY KEY,

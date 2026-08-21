@@ -1,7 +1,12 @@
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
 import { randomInt, randomUUID } from 'crypto';
 import type { DrinkType } from './constants';
-import { DRINK_POINTS } from './constants';
+import {
+  DRINK_POINTS,
+  MANAGE_ACCESS_MAX_AGE_SECONDS,
+  SESSION_MAX_AGE_SECONDS,
+  SESSION_REFRESH_INTERVAL_SECONDS,
+} from './constants';
 
 let client: NeonQueryFunction<false, false> | null = null;
 
@@ -25,6 +30,10 @@ export interface Session {
   playerId: number | null;
   pendingLeagueId: number | null;
   createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  manageUnlockedUntil: string | null;
+  refreshCookie: boolean;
 }
 
 export interface League {
@@ -34,6 +43,11 @@ export interface League {
   owner_account_id: number;
   created_at: Date;
   next_happy_hour?: Date | null;
+}
+
+export interface LeagueMembershipResult extends League {
+  player_id: number;
+  player_name: string;
 }
 
 export interface Team {
@@ -49,11 +63,26 @@ export interface Player {
   team_id: number | null;
   league_id: number;
   phone_number?: string;
-  account_id?: number | null;
+  account_id: number;
   team_name?: string;
   league_name?: string;
   total_points?: number;
   drink_count?: number;
+}
+
+export interface RegisteredUser {
+  id: number;
+  username: string;
+  is_admin: boolean;
+  created_at: Date;
+  memberships: Array<{
+    player_id: number;
+    player_name: string;
+    league_id: number;
+    league_name: string;
+    team_id: number | null;
+    team_name: string | null;
+  }>;
 }
 
 export interface LeagueChoice {
@@ -100,6 +129,10 @@ function asNumber(value: unknown): number {
   return Number(value);
 }
 
+function asIsoString(value: unknown): string {
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
 export const fileDb = {
   async getAccountById(id: number): Promise<Account | null> {
     const rows = await db()`
@@ -117,6 +150,46 @@ export const fileDb = {
       LIMIT 1
     `;
     return (rows[0] as Account) || null;
+  },
+
+  async getRegisteredUsers(): Promise<RegisteredUser[]> {
+    const rows = await db()`
+      SELECT a.id, a.username, a.is_admin, a.created_at,
+        p.id AS player_id, p.name AS player_name, l.id AS league_id, l.name AS league_name,
+        t.id AS team_id, t.name AS team_name
+      FROM accounts a
+      LEFT JOIN players p ON p.account_id = a.id
+      LEFT JOIN leagues l ON l.id = p.league_id
+      LEFT JOIN teams t ON t.id = p.team_id AND t.league_id = p.league_id
+      ORDER BY LOWER(BTRIM(a.username)), a.id, LOWER(BTRIM(l.name)), l.id
+    `;
+
+    const users = new Map<number, RegisteredUser>();
+    for (const row of rows) {
+      const id = asNumber(row.id);
+      let user = users.get(id);
+      if (!user) {
+        user = {
+          id,
+          username: String(row.username),
+          is_admin: Boolean(row.is_admin),
+          created_at: row.created_at as Date,
+          memberships: [],
+        };
+        users.set(id, user);
+      }
+      if (row.player_id != null) {
+        user.memberships.push({
+          player_id: asNumber(row.player_id),
+          player_name: String(row.player_name),
+          league_id: asNumber(row.league_id),
+          league_name: String(row.league_name),
+          team_id: row.team_id == null ? null : asNumber(row.team_id),
+          team_name: row.team_name == null ? null : String(row.team_name),
+        });
+      }
+    }
+    return [...users.values()];
   },
 
   async createAccountWithSession(username: string, passwordHash: string): Promise<{ account: Account; token: string }> {
@@ -141,7 +214,7 @@ export const fileDb = {
     const sql = db();
     const queries = oldToken
       ? [
-          sql`DELETE FROM sessions WHERE token::text = ${oldToken}`,
+          sql`DELETE FROM sessions WHERE token::text = ${oldToken} AND account_id = ${accountId}`,
           sql`INSERT INTO sessions (token, account_id, player_id) VALUES (${token}::uuid, ${accountId}, ${playerId})`,
         ]
       : [sql`INSERT INTO sessions (token, account_id, player_id) VALUES (${token}::uuid, ${accountId}, ${playerId})`];
@@ -150,20 +223,57 @@ export const fileDb = {
   },
 
   async getSession(token: string): Promise<Session | null> {
-    const rows = await db()`
-      SELECT account_id, player_id, pending_league_id, created_at
+    let rows = await db()`
+      SELECT account_id, player_id, pending_league_id, created_at, last_seen_at,
+        expires_at, manage_unlocked_until,
+        (last_seen_at <= NOW() - (${SESSION_REFRESH_INTERVAL_SECONDS} * INTERVAL '1 second')) AS refresh_due
       FROM sessions
       WHERE token = ${token}::uuid
-        AND created_at > NOW() - INTERVAL '30 days'
+        AND expires_at > NOW()
     `;
     if (!rows.length) return null;
+
+    const refreshCookie = Boolean(rows[0].refresh_due);
+    if (refreshCookie) {
+      rows = await db()`
+        UPDATE sessions
+        SET last_seen_at = NOW(),
+            expires_at = NOW() + (${SESSION_MAX_AGE_SECONDS} * INTERVAL '1 second')
+        WHERE token = ${token}::uuid AND expires_at > NOW()
+        RETURNING account_id, player_id, pending_league_id, created_at, last_seen_at,
+          expires_at, manage_unlocked_until
+      `;
+      if (!rows.length) return null;
+    }
+
     const row = rows[0];
     return {
       accountId: asNumber(row.account_id),
       playerId: row.player_id == null ? null : asNumber(row.player_id),
       pendingLeagueId: row.pending_league_id == null ? null : asNumber(row.pending_league_id),
-      createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+      createdAt: asIsoString(row.created_at),
+      lastSeenAt: asIsoString(row.last_seen_at),
+      expiresAt: asIsoString(row.expires_at),
+      manageUnlockedUntil: row.manage_unlocked_until == null ? null : asIsoString(row.manage_unlocked_until),
+      refreshCookie,
     };
+  },
+
+  async unlockManageSession(token: string, accountId: number): Promise<string | null> {
+    const rows = await db()`
+      UPDATE sessions
+      SET manage_unlocked_until = NOW() + (${MANAGE_ACCESS_MAX_AGE_SECONDS} * INTERVAL '1 second')
+      WHERE token = ${token}::uuid AND account_id = ${accountId} AND expires_at > NOW()
+      RETURNING manage_unlocked_until
+    `;
+    return rows.length ? asIsoString(rows[0].manage_unlocked_until) : null;
+  },
+
+  async lockManageSession(token: string, accountId: number): Promise<void> {
+    await db()`
+      UPDATE sessions SET manage_unlocked_until = NULL
+      WHERE token = ${token}::uuid AND account_id = ${accountId}
+    `;
   },
 
   async deleteSession(token: string): Promise<void> {
@@ -275,23 +385,34 @@ export const fileDb = {
     return { ...(leagues[0] as unknown as League), teams: teams as Record<string, unknown>[] };
   },
 
-  async createLeague(name: string, accountId: number, token: string): Promise<League> {
+  async createLeague(name: string, accountId: number, token: string): Promise<LeagueMembershipResult> {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
         const rows = await db().query(
           `WITH valid_session AS (
-             SELECT 1 FROM sessions WHERE token = $1::uuid AND account_id = $2
+             SELECT a.username
+             FROM sessions s JOIN accounts a ON a.id = s.account_id
+             WHERE s.token = $1::uuid AND s.account_id = $2 AND s.expires_at > NOW()
            ), new_league AS (
              INSERT INTO leagues (name, invite_code, owner_account_id)
              SELECT $3, $4, $2 FROM valid_session
              RETURNING id, name, invite_code, owner_account_id, created_at
+           ), new_player AS (
+             INSERT INTO players (name, team_id, league_id, phone_number, account_id)
+             SELECT vs.username, NULL, nl.id, '', $2
+             FROM valid_session vs CROSS JOIN new_league nl
+             RETURNING id, name
            ), selected AS (
-             UPDATE sessions s SET player_id = NULL, pending_league_id = nl.id
-             FROM new_league nl WHERE s.token = $1::uuid AND s.account_id = $2
-           ) SELECT * FROM new_league`,
+             UPDATE sessions s SET player_id = np.id, pending_league_id = NULL
+             FROM new_player np WHERE s.token = $1::uuid AND s.account_id = $2
+           )
+           SELECT nl.*, np.id AS player_id, np.name AS player_name
+           FROM new_league nl CROSS JOIN new_player np`,
           [token, accountId, name, inviteCode()],
         );
-        if (rows.length) return rows[0] as League;
+        if (rows.length) {
+          return { ...(rows[0] as unknown as LeagueMembershipResult), player_id: asNumber(rows[0].player_id) };
+        }
         throw new Error('Session disappeared while creating league');
       } catch (error) {
         if ((error as { code?: string }).code !== '23505' || attempt === 4) throw error;
@@ -300,22 +421,56 @@ export const fileDb = {
     throw new Error('Unable to generate a unique invite code');
   },
 
-  async beginJoinLeague(invite: string, accountId: number, token: string): Promise<League | null | 'already-member'> {
-    const existing = await db()`
-      SELECT 1 FROM leagues l JOIN players p ON p.league_id = l.id
-      WHERE l.invite_code = ${invite} AND p.account_id = ${accountId}
-    `;
-    if (existing.length) return 'already-member';
-    const rows = await db()`
-      WITH target AS (
-        SELECT id, name, invite_code, owner_account_id, created_at FROM leagues WHERE invite_code = ${invite}
-      ), selected AS (
-        UPDATE sessions s SET player_id = NULL, pending_league_id = target.id
-        FROM target WHERE s.token = ${token}::uuid AND s.account_id = ${accountId}
-        RETURNING target.*
-      ) SELECT * FROM selected
-    `;
-    return (rows[0] as League) || null;
+  async joinLeagueAsFreeAgent(
+    invite: string,
+    accountId: number,
+    token: string,
+  ): Promise<LeagueMembershipResult | null | 'already-member' | 'name-conflict'> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const fallbackSuffix = `${accountId}-${randomUUID().slice(0, 8)}`;
+      const rows = await db().query(
+        `WITH target AS (
+           SELECT l.id, l.name, l.invite_code, l.owner_account_id, l.created_at,
+             CASE WHEN EXISTS (
+               SELECT 1 FROM players existing
+               WHERE existing.league_id = l.id
+                 AND LOWER(BTRIM(existing.name)) = LOWER(BTRIM(a.username))
+             ) THEN a.username || ' #' || $4 ELSE a.username END AS player_name
+           FROM leagues l
+           JOIN sessions s ON s.token = $1::uuid AND s.account_id = $2 AND s.expires_at > NOW()
+           JOIN accounts a ON a.id = s.account_id
+           WHERE l.invite_code = $3
+             AND NOT EXISTS (
+               SELECT 1 FROM players member WHERE member.league_id = l.id AND member.account_id = $2
+             )
+         ), new_player AS (
+           INSERT INTO players (name, team_id, league_id, phone_number, account_id)
+           SELECT player_name, NULL, id, '', $2 FROM target
+           ON CONFLICT DO NOTHING
+           RETURNING id, name, league_id
+         ), selected AS (
+           UPDATE sessions s SET player_id = np.id, pending_league_id = NULL
+           FROM new_player np WHERE s.token = $1::uuid AND s.account_id = $2
+         )
+         SELECT t.id, t.name, t.invite_code, t.owner_account_id, t.created_at,
+           np.id AS player_id, np.name AS player_name
+         FROM target t JOIN new_player np ON np.league_id = t.id`,
+        [token, accountId, invite, fallbackSuffix],
+      );
+      if (rows.length) {
+        return { ...(rows[0] as unknown as LeagueMembershipResult), player_id: asNumber(rows[0].player_id) };
+      }
+
+      const status = await db()`
+        SELECT EXISTS (
+          SELECT 1 FROM players p WHERE p.league_id = l.id AND p.account_id = ${accountId}
+        ) AS already_member
+        FROM leagues l WHERE l.invite_code = ${invite}
+      `;
+      if (!status.length) return null;
+      if (status[0].already_member) return 'already-member';
+    }
+    return 'name-conflict';
   },
 
   async deleteLeague(leagueId: number): Promise<boolean> {
@@ -361,86 +516,20 @@ export const fileDb = {
     return { ...(teams[0] as unknown as Team), players: players as Record<string, unknown>[] };
   },
 
-  async createTeamForOnboarding(
-    name: string, playerNames: string[], leagueId: number, accountId: number, token: string,
-  ): Promise<(Team & { primaryPlayerId: number }) | null> {
-    const rows = await db().query(
-      `WITH input(name, ordinal) AS (
-         SELECT BTRIM(value), ordinality FROM jsonb_array_elements_text($1::jsonb) WITH ORDINALITY
-       ), allowed AS (
-         SELECT l.id FROM leagues l
-         WHERE l.id = $2
-           AND (l.owner_account_id = $3 OR EXISTS (
-             SELECT 1 FROM sessions s
-             WHERE s.token = $4::uuid AND s.account_id = $3 AND s.pending_league_id = l.id
-           ))
-           AND NOT EXISTS (SELECT 1 FROM players p WHERE p.account_id = $3 AND p.league_id = l.id)
-           AND NOT EXISTS (
-             SELECT 1 FROM players p JOIN input i ON LOWER(BTRIM(p.name)) = LOWER(i.name)
-             WHERE p.league_id = l.id
-           )
-       ), new_team AS (
-         INSERT INTO teams (name, league_id) SELECT $5, id FROM allowed
-         RETURNING id, name, league_id, created_at
-       ), new_players AS (
-         INSERT INTO players (name, team_id, league_id, phone_number, account_id)
-         SELECT i.name, nt.id, nt.league_id, '', CASE WHEN i.ordinal = 1 THEN $3 ELSE NULL END
-         FROM input i CROSS JOIN new_team nt ORDER BY i.ordinal
-         RETURNING id, account_id
-       ), primary_player AS (
-         SELECT id FROM new_players WHERE account_id = $3
-       ), selected AS (
-         UPDATE sessions s SET player_id = pp.id, pending_league_id = NULL
-         FROM primary_player pp WHERE s.token = $4::uuid AND s.account_id = $3
-       )
-       SELECT nt.*, pp.id AS primary_player_id FROM new_team nt CROSS JOIN primary_player pp`,
-      [JSON.stringify(playerNames), leagueId, accountId, token, name],
-    );
-    if (!rows.length) return null;
-    return { ...(rows[0] as unknown as Team), primaryPlayerId: asNumber(rows[0].primary_player_id) };
+  async createTeam(name: string, leagueId: number): Promise<Team | null> {
+    const rows = await db()`
+      INSERT INTO teams (name, league_id)
+      SELECT ${name}, id FROM leagues WHERE id = ${leagueId}
+      RETURNING id, name, league_id, created_at
+    `;
+    return (rows[0] as unknown as Team) || null;
   },
 
-  async joinTeamForOnboarding(
-    teamId: number, playerName: string, accountId: number, token: string,
-  ): Promise<Player | null> {
-    const rows = await db().query(
-      `WITH target AS (
-         SELECT t.id AS team_id, t.league_id
-         FROM teams t JOIN leagues l ON l.id = t.league_id
-         WHERE t.id = $1
-           AND (l.owner_account_id = $2 OR EXISTS (
-             SELECT 1 FROM sessions s
-             WHERE s.token = $3::uuid AND s.account_id = $2 AND s.pending_league_id = t.league_id
-           ))
-           AND NOT EXISTS (
-             SELECT 1 FROM players p WHERE p.account_id = $2 AND p.league_id = t.league_id
-           )
-       ), candidate AS (
-         SELECT p.id, p.team_id
-         FROM players p JOIN target t ON t.league_id = p.league_id
-         WHERE LOWER(BTRIM(p.name)) = LOWER(BTRIM($4)) AND p.account_id IS NULL
-         LIMIT 1
-       ), claimed AS (
-         UPDATE players p SET account_id = $2, team_id = t.team_id
-         FROM target t, candidate c
-         WHERE p.id = c.id AND (c.team_id IS NULL OR c.team_id = t.team_id)
-         RETURNING p.id, p.name, p.team_id, p.league_id
-       ), created AS (
-         INSERT INTO players (name, team_id, league_id, phone_number, account_id)
-         SELECT BTRIM($4), t.team_id, t.league_id, '', $2 FROM target t
-         WHERE NOT EXISTS (
-           SELECT 1 FROM players p
-           WHERE p.league_id = t.league_id AND LOWER(BTRIM(p.name)) = LOWER(BTRIM($4))
-         )
-         RETURNING id, name, team_id, league_id
-       ), chosen AS (
-         SELECT * FROM claimed UNION ALL SELECT * FROM created
-       ), selected AS (
-         UPDATE sessions s SET player_id = c.id, pending_league_id = NULL
-         FROM chosen c WHERE s.token = $3::uuid AND s.account_id = $2
-       ) SELECT * FROM chosen`,
-      [teamId, accountId, token, playerName],
-    );
+  async getPlayerByAccountAndLeague(accountId: number, leagueId: number): Promise<Player | null> {
+    const rows = await db()`
+      SELECT id, name, team_id, league_id, account_id
+      FROM players WHERE account_id = ${accountId} AND league_id = ${leagueId}
+    `;
     return (rows[0] as unknown as Player) || null;
   },
 
@@ -454,17 +543,11 @@ export const fileDb = {
            AND (l.owner_account_id = $2 OR EXISTS (
              SELECT 1 FROM sessions s
              WHERE s.token = $3::uuid AND s.account_id = $2 AND s.pending_league_id = l.id
+               AND s.expires_at > NOW()
            ))
            AND NOT EXISTS (
              SELECT 1 FROM players p WHERE p.account_id = $2 AND p.league_id = l.id
            )
-       ), candidate AS (
-         SELECT p.id FROM players p JOIN target t ON t.league_id = p.league_id
-         WHERE LOWER(BTRIM(p.name)) = LOWER(BTRIM($4)) AND p.account_id IS NULL
-         LIMIT 1
-       ), claimed AS (
-         UPDATE players p SET account_id = $2 FROM candidate c WHERE p.id = c.id
-         RETURNING p.id, p.name, p.team_id, p.league_id
        ), created AS (
          INSERT INTO players (name, team_id, league_id, phone_number, account_id)
          SELECT BTRIM($4), NULL, t.league_id, '', $2 FROM target t
@@ -472,24 +555,13 @@ export const fileDb = {
            SELECT 1 FROM players p
            WHERE p.league_id = t.league_id AND LOWER(BTRIM(p.name)) = LOWER(BTRIM($4))
          )
-         RETURNING id, name, team_id, league_id
-       ), chosen AS (
-         SELECT * FROM claimed UNION ALL SELECT * FROM created
+         RETURNING id, name, team_id, league_id, account_id
        ), selected AS (
          UPDATE sessions s SET player_id = c.id, pending_league_id = NULL
-         FROM chosen c WHERE s.token = $3::uuid AND s.account_id = $2
-       ) SELECT * FROM chosen`,
+         FROM created c WHERE s.token = $3::uuid AND s.account_id = $2
+       ) SELECT * FROM created`,
       [leagueId, accountId, token, playerName],
     );
-    return (rows[0] as unknown as Player) || null;
-  },
-
-  async addRosterPlayer(teamId: number, playerName: string): Promise<Player | null> {
-    const rows = await db()`
-      INSERT INTO players (name, team_id, league_id, phone_number, account_id)
-      SELECT ${playerName}, t.id, t.league_id, '', NULL FROM teams t WHERE t.id = ${teamId}
-      RETURNING id, name, team_id, league_id
-    `;
     return (rows[0] as unknown as Player) || null;
   },
 
@@ -543,7 +615,19 @@ export const fileDb = {
   async movePlayerToTeam(playerId: number, newTeamId: number): Promise<boolean> {
     const rows = await db()`
       UPDATE players p SET team_id = t.id FROM teams t
-      WHERE p.id = ${playerId} AND t.id = ${newTeamId} AND t.league_id = p.league_id
+      WHERE p.id = ${playerId} AND p.account_id IS NOT NULL
+        AND t.id = ${newTeamId} AND t.league_id = p.league_id
+      RETURNING p.id
+    `;
+    return rows.length > 0;
+  },
+
+  async assignRegisteredFreeAgentToTeam(playerId: number, teamId: number): Promise<boolean> {
+    const rows = await db()`
+      UPDATE players p SET team_id = t.id FROM teams t
+      WHERE p.id = ${playerId} AND p.account_id IS NOT NULL
+        AND t.id = ${teamId} AND t.league_id = p.league_id
+        AND (p.team_id IS NULL OR p.team_id = t.id)
       RETURNING p.id
     `;
     return rows.length > 0;

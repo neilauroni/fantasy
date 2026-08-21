@@ -6,8 +6,8 @@ import { useRouter } from 'next/navigation';
 interface Player {
   id: number;
   name: string;
-  team_id: number;
-  team_name?: string;
+  team_id: number | null;
+  team_name?: string | null;
   total_points: number;
   drink_count: number;
 }
@@ -54,6 +54,7 @@ export default function DashboardPage() {
 
   const [sessionPlayer, setSessionPlayer] = useState<any | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [canManage, setCanManage] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
@@ -74,13 +75,14 @@ export default function DashboardPage() {
       .then(res => res.ok ? res.json() : null)
       .then(data => {
         if (!data || data.state !== 'ready') {
-          router.push('/');
+          router.replace('/');
           return;
         }
         const player = data.player;
         const league = data.league;
         setSessionPlayer(player);
         setIsAdmin(data.account?.isAdmin || false);
+        checkManageAccess();
 
         if (league) {
           const lid = league.id.toString();
@@ -92,7 +94,7 @@ export default function DashboardPage() {
           happyHourInterval.current = setInterval(() => checkHappyHour(lid), 10000);
         }
       })
-      .catch(() => router.push('/'));
+      .catch(() => router.replace('/'));
 
     return () => {
       if (happyHourInterval.current) clearInterval(happyHourInterval.current);
@@ -158,6 +160,17 @@ export default function DashboardPage() {
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  // The Manage tab is only reachable by a league owner (locked or unlocked)
+  // or a global administrator; the server decides.
+  const checkManageAccess = async () => {
+    try {
+      const response = await fetch('/api/auth/manage-access');
+      setCanManage(response.ok);
+    } catch {
+      setCanManage(false);
+    }
+  };
 
   const fetchUnassignedPlayers = async (id: string) => {
     try {
@@ -247,7 +260,7 @@ export default function DashboardPage() {
 
   const signOut = async () => {
     await fetch('/api/auth/logout', { method: 'POST' });
-    router.push('/');
+    router.replace('/');
   };
 
   const toggleTeam = async (teamId: number) => {
@@ -350,7 +363,9 @@ export default function DashboardPage() {
                 <div className="absolute right-0 mt-2 w-52 bg-app-card border border-app-separator rounded-2xl shadow-2xl overflow-hidden z-50">
                   <div className="px-4 py-3 border-b border-app-separator">
                     <p className="text-white text-sm font-semibold">{sessionPlayer.name}</p>
-                    <p className="text-label-secondary text-xs">{sessionPlayer.team_name || 'No team'}</p>
+                    <p className="text-label-secondary text-xs">
+                      {sessionPlayer.team_id === null ? 'Free Agent' : sessionPlayer.team_name || 'Free Agent'}
+                    </p>
                   </div>
                   {isAdmin && (
                     <button
@@ -550,14 +565,16 @@ export default function DashboardPage() {
             </svg>
             <span className="text-[10px] mt-0.5 font-medium">Score</span>
           </button>
-          <button onClick={() => router.push('/manage')} className="flex-1 flex flex-col items-center pt-2 pb-1 text-label-tertiary active:text-app-accent transition-colors">
-            <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-              <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-              <circle cx="9" cy="7" r="4" />
-              <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
-            </svg>
-            <span className="text-[10px] mt-0.5 font-medium">Manage</span>
-          </button>
+          {canManage && (
+            <button onClick={() => router.push('/manage')} className="flex-1 flex flex-col items-center pt-2 pb-1 text-label-tertiary active:text-app-accent transition-colors">
+              <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+                <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
+              </svg>
+              <span className="text-[10px] mt-0.5 font-medium">Manage</span>
+            </button>
+          )}
         </div>
       </nav>
     </div>

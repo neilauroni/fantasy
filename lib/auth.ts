@@ -58,6 +58,7 @@ export async function getServerSession(): Promise<AuthContext | null> {
   if (!session) return null;
   const account = await fileDb.getAccountById(session.accountId);
   if (!account) return null;
+  if (session.refreshCookie) await setSessionCookie(token);
   return { token, session, account };
 }
 
@@ -99,6 +100,25 @@ export async function resolveLeagueScope(auth: AuthContext, requestedLeagueId?: 
 export async function requireLeagueManager(auth: AuthContext, leagueId: number): Promise<void> {
   const allowed = await fileDb.accountCanManageLeague(auth.account.id, leagueId, auth.account.is_admin);
   if (!allowed) throw new ApiError(403, 'League owner or administrator access required', 'FORBIDDEN');
+}
+
+export function hasManageAccess(auth: AuthContext): boolean {
+  if (auth.account.is_admin) return true;
+  if (!auth.session.manageUnlockedUntil) return false;
+  return new Date(auth.session.manageUnlockedUntil).getTime() > Date.now();
+}
+
+export async function requireManageAccess(auth: AuthContext, leagueId: number): Promise<void> {
+  await requireLeagueManager(auth, leagueId);
+  if (!hasManageAccess(auth)) {
+    throw new ApiError(403, 'Management password required', 'MANAGE_AUTH_REQUIRED');
+  }
+}
+
+export function requireAdministrator(auth: AuthContext): void {
+  if (!auth.account.is_admin) {
+    throw new ApiError(403, 'Administrator access required', 'FORBIDDEN');
+  }
 }
 
 export async function buildAuthState(auth: AuthContext): Promise<AuthState> {
@@ -165,8 +185,10 @@ export async function setSessionCookie(token: string): Promise<void> {
   cookieStore.set('session', token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
+    sameSite: 'lax',
     maxAge: SESSION_MAX_AGE_SECONDS,
+    expires: new Date(Date.now() + SESSION_MAX_AGE_SECONDS * 1000),
+    priority: 'high',
     path: '/',
   });
 }
@@ -176,8 +198,10 @@ export async function clearSessionCookie(): Promise<void> {
   cookieStore.set('session', '', {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
+    sameSite: 'lax',
     maxAge: 0,
+    expires: new Date(0),
+    priority: 'high',
     path: '/',
   });
 }

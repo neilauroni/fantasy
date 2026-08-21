@@ -13,7 +13,7 @@
 - HTTP entry points: `app/api/**/route.ts`; responses use `NextResponse.json`.
 - Active persistence adapter: `lib/file-db.ts`. Despite its legacy name, it is the only adapter and uses `@neondatabase/serverless` plus `DATABASE_URL`. The connection is initialized lazily so type generation and builds do not require a live database.
 - Authentication and authorization helpers are in `lib/auth.ts`; shared request validation/error handling is in `lib/api.ts`.
-- Canonical clean-install schema: `schema.sql`. Existing databases use the reviewed SQL in `migrations/`, beginning with the read-only preflight.
+- Canonical clean-install schema: `schema.sql`. Existing databases use the reviewed SQL in `migrations/`, including the read-only preflights before migrations 001 and 002.
 - Optional SMS wrapper: `lib/twilio.ts`. It reads Twilio credentials, but no current route calls it.
 - Client consumers are in `app/signup/page.tsx`, `app/dashboard/page.tsx`, `app/score/page.tsx`, `app/manage/page.tsx`, and `app/admin/page.tsx`. Use them to confirm request and response shapes before changing an endpoint.
 - `@/*` resolves from the repository root through `tsconfig.json`.
@@ -31,14 +31,14 @@
 - `accounts`: case-preserving, case-insensitively unique username, bcrypt password hash, and server-side admin flag.
 - `leagues`: name, six-character invite code, owner account, and optional legacy next happy-hour time.
 - `teams`: belong to a league.
-- `players`: always belong to one canonical league, may be assigned to a same-league team, and optionally link an account's unique league persona.
+- `players`: registered account-backed league personas; they always belong to one canonical league and may be assigned to a same-league team or remain a free agent.
 - `drinks`: append-only scoring records with server-owned base points, applied multiplier/event, and an optional idempotency UUID.
 - `events`: timed per-league point multipliers.
-- `sessions`: UUID token, account, optional selected player, optional invite-authorized pending league, and creation time.
+- `sessions`: UUID token, account, optional selected player, legacy optional pending league, rolling activity/expiry timestamps, and an optional time-limited management unlock.
 
-An account can own one persona per league and multiple personas across leagues. `players.league_id` is authoritative; a session's selected player is the selected league. Team/league consistency and normalized uniqueness are enforced by database constraints.
+An account owns one persona per league and may own personas across leagues. Every player must reference a registered account. `players.league_id` is authoritative; a session's selected player is the selected league. Team/league consistency and normalized uniqueness are enforced by database constraints.
 
-League deletion cascades through league data, selected-session players use `ON DELETE SET NULL`, team deletion unassigns players, and onboarding writes use single SQL statements. Run `migrations/000_preflight.sql` before applying `001_backend_integrity.sql`; it intentionally stops on ambiguous legacy data rather than deleting or merging it.
+League deletion cascades through league data, selected-session players use `ON DELETE SET NULL`, team deletion unassigns players, and onboarding writes use single SQL statements. Account deletion is restricted while a player persona exists. Run `migrations/000_preflight.sql` before migration 001 and `002_preflight.sql` before migration 002; both intentionally stop on ambiguous legacy data rather than guessing identity or deleting history.
 
 ## API map
 
@@ -46,14 +46,16 @@ League deletion cascades through league data, selected-session players use `ON D
 | --- | --- | --- |
 | Auth | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout` | Account creation and database-backed session lifecycle |
 | Auth | `GET /api/auth/me`, `POST /api/auth/select-league` | Resolve `onboarding`/`choose_league`/`ready` state or select an owned league |
+| Auth | `GET/POST/DELETE /api/auth/manage-access` | Check, unlock for 12 hours, or relock league management access |
 | Auth | `POST /api/auth/select-player` | Deprecated compatibility endpoint for the old picker |
 | Leagues | `GET/POST/DELETE /api/leagues`, `GET /api/leagues/[id]`, `POST /api/leagues/join` | List, create, delete, inspect, and resolve by invite code |
-| Teams | `GET/POST/DELETE /api/teams`, `GET /api/teams/[id]` | Team list/detail, creation, and deletion |
-| Teams | `POST/PATCH /api/teams/manage` | Add a player and rename a team |
-| Players | `GET/POST /api/players`, `GET /api/players/[id]` | Rankings/detail and unassigned-player creation |
+| Teams | `GET/POST/DELETE /api/teams`, `GET /api/teams/[id]` | Team list/detail, blank-team creation, and deletion |
+| Teams | `POST/PATCH /api/teams/manage` | Assign a registered free agent by player ID and rename a team |
+| Players | `GET/POST /api/players`, `GET /api/players/[id]` | Rankings/detail and deprecated pending-onboarding compatibility |
 | Players | `PATCH/DELETE /api/players/manage` | Same-league move or unassign a player |
 | Drinks | `POST/DELETE /api/drinks`, `GET /api/drinks/[playerId]`, `GET /api/drinks/recent` | Score, undo, history, and league activity feed |
 | Events | `GET/POST /api/events/active` | Read or manually start a league happy hour |
+| Admin | `GET /api/admin/users` | Safe global registered-account and league-membership list for administrators |
 
 Dynamic route parameters are promises in the current Next.js handlers and are awaited before use. Collection filters and destructive IDs are generally query parameters such as `leagueId` and `id`. API/database field names intentionally remain snake_case.
 
@@ -63,24 +65,26 @@ Dynamic route parameters are promises in the current Next.js handlers and are aw
 - An active event multiplies the stored points. Happy hour is manual-only and defaults to 10 minutes at 2x.
 - Invite codes are six uppercase characters chosen from a reduced, unambiguous alphabet.
 - Player-name uniqueness is case-insensitive within a league and database-enforced.
-- Creating a team, joining a team, or creating an unassigned player through an authenticated onboarding session associates the account with that player and updates the session's selected player.
+- Creating or joining a league atomically creates an account-linked free-agent persona and selects it. Managers never create name-only players or claim personas by display-name match.
+- `POST /api/teams` creates an empty team. Roster assignment uses an existing registered league `playerId`; cross-league and unregistered assignments are rejected.
 - Dashboard clients poll teams every 5 seconds and recent drinks/events every 10 seconds, so preserve stable JSON shapes and efficient league-scoped queries.
 - No scheduler starts events and no route sends happy-hour SMS.
 
 ## Authentication and security reality
 
-- Passwords are hashed with bcrypt (cost 10). Sessions are random UUID rows considered valid for 30 days.
-- The `session` cookie is HTTP-only, `SameSite=Strict`, path `/`, has a 30-day max age, and is `Secure` in production.
-- Every active route requires a database session except register/login/logout. Reads are selected-league scoped; onboarding reads require the session's pending league; management requires league ownership or `accounts.is_admin`.
-- Drink scoring ignores client player IDs and always uses the account-owned selected player. Admin authorization is server-side; the UI must not rely on its old hard-coded password.
+- Passwords are hashed with bcrypt (cost 10). Sessions are random UUID rows with a rolling 180-day expiry refreshed at most once per day.
+- The `session` cookie is HTTP-only, `SameSite=Lax`, path `/`, has a rolling 180-day max age, and is `Secure` in production.
+- Every active route requires a database session except register/login/logout. Reads are selected-league scoped; legacy onboarding reads require the session's pending league. Management requires league ownership plus a current password unlock, or `accounts.is_admin`.
+- Drink scoring ignores client player IDs and always uses the account-owned selected player. Admin authorization is server-side.
+- League management mutations require both owner authorization and a current server-verified management unlock; global administrators bypass the shared management password. The password must never be bundled into the UI.
 
 ## Environment and database setup
 
-- Required at runtime: `DATABASE_URL` for Neon. Importing the adapter does not connect until a database method is called.
+- Required at runtime: `DATABASE_URL` for Neon and `MANAGE_PASSWORD` for non-admin league management. Importing the adapter does not connect until a database method is called.
 - Optional: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_PHONE_NUMBER` for `lib/twilio.ts`.
-- `.env.example` documents the active variables. `RESET_SECRET` and `POSTGRES_*` variables are not used.
+- `.env.example` documents the active variables. Set `MANAGE_PASSWORD` to the agreed value only in local/deployment secrets; do not commit it. `RESET_SECRET` and `POSTGRES_*` variables are not used.
 - Provision a new database by applying `schema.sql` directly, for example with the Neon SQL editor or `psql "$DATABASE_URL" -f schema.sql`. Never claim `/api/init-db` performed provisioning.
-- Schema changes must update `schema.sql` and include an explicit rollout/migration plan for existing databases; editing idempotent `CREATE TABLE IF NOT EXISTS` definitions alone will not alter deployed tables.
+- Schema changes must update `schema.sql` and include an explicit rollout/migration plan for existing databases; the current backend requires migration 002 after migration 001. Editing idempotent `CREATE TABLE IF NOT EXISTS` definitions alone will not alter deployed tables.
 - Never commit `.env`, `.env.local`, connection strings, passwords, session tokens, or Twilio credentials.
 
 ## Backend change conventions

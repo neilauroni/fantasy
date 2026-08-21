@@ -14,7 +14,8 @@ interface PlayerStats {
   total_points: number;
   drink_count: number;
   name: string;
-  team_name: string;
+  team_id: number | null;
+  team_name: string | null;
 }
 
 interface HappyHourEvent {
@@ -36,6 +37,8 @@ export default function ScorePage() {
   const [cooldown, setCooldown] = useState(false);
   const cooldownTimeout = useRef<NodeJS.Timeout | null>(null);
 
+  const [canManage, setCanManage] = useState(false);
+
   const [happyHour, setHappyHour] = useState<HappyHourEvent | null>(null);
   const happyHourInterval = useRef<NodeJS.Timeout | null>(null);
   const countdownInterval = useRef<NodeJS.Timeout | null>(null);
@@ -45,9 +48,10 @@ export default function ScorePage() {
       .then(res => res.ok ? res.json() : null)
       .then(data => {
         if (!data || data.state !== 'ready') {
-          router.push('/');
+          router.replace('/');
           return;
         }
+        checkManageAccess();
         const player = data.player;
         const league = data.league;
         setPlayerName(player.name);
@@ -56,6 +60,7 @@ export default function ScorePage() {
           total_points: player.total_points,
           drink_count: player.drink_count,
           name: player.name,
+          team_id: player.team_id ?? null,
           team_name: player.team_name,
         });
 
@@ -70,13 +75,23 @@ export default function ScorePage() {
           happyHourInterval.current = setInterval(() => checkHappyHour(leagueId), 10000);
         }
       })
-      .catch(() => router.push('/'));
+      .catch(() => router.replace('/'));
 
     return () => {
       if (happyHourInterval.current) clearInterval(happyHourInterval.current);
       if (countdownInterval.current) clearInterval(countdownInterval.current);
     };
   }, [router]);
+
+  // Only a league owner (locked or unlocked) or an administrator sees Manage.
+  const checkManageAccess = async () => {
+    try {
+      const response = await fetch('/api/auth/manage-access');
+      setCanManage(response.ok);
+    } catch {
+      setCanManage(false);
+    }
+  };
 
   const multiplier = happyHour ? happyHour.multiplier : 1;
 
@@ -142,6 +157,7 @@ export default function ScorePage() {
           total_points: player.total_points,
           drink_count: player.drink_count,
           name: player.name,
+          team_id: player.team_id ?? null,
           team_name: player.team_name,
         });
         const historyResponse = await fetch(`/api/drinks/${id}`);
@@ -227,7 +243,9 @@ export default function ScorePage() {
       <header className="bg-app-card/80 backdrop-blur-lg border-b border-app-separator shrink-0 z-40" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
         <div className="px-5 py-3">
           <h1 className="text-lg font-bold text-white">{playerName || 'Loading...'}</h1>
-          <p className="text-label-secondary text-sm">{stats?.team_name || 'No team'}</p>
+          <p className="text-label-secondary text-sm">
+            {stats && stats.team_id === null ? 'Free Agent' : stats?.team_name || 'Free Agent'}
+          </p>
         </div>
       </header>
 
@@ -333,14 +351,16 @@ export default function ScorePage() {
             </svg>
             <span className="text-[10px] mt-0.5 font-medium">Score</span>
           </button>
-          <button onClick={() => router.push('/manage')} className="flex-1 flex flex-col items-center pt-2 pb-1 text-label-tertiary active:text-app-accent transition-colors">
-            <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-              <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-              <circle cx="9" cy="7" r="4" />
-              <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
-            </svg>
-            <span className="text-[10px] mt-0.5 font-medium">Manage</span>
-          </button>
+          {canManage && (
+            <button onClick={() => router.push('/manage')} className="flex-1 flex flex-col items-center pt-2 pb-1 text-label-tertiary active:text-app-accent transition-colors">
+              <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+                <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
+              </svg>
+              <span className="text-[10px] mt-0.5 font-medium">Manage</span>
+            </button>
+          )}
         </div>
       </nav>
     </div>
