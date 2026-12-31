@@ -2,6 +2,15 @@ import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
 import { randomInt, randomUUID } from 'crypto';
 import type { DrinkType } from './constants';
 import {
+  playPower,
+  POWER_RULES,
+  PowerRuleError,
+  settleAll,
+  type Power,
+  type PowerDetail,
+  type PowerTeam,
+} from './powers';
+import {
   DRINK_POINTS,
   MANAGE_ACCESS_MAX_AGE_SECONDS,
   SESSION_MAX_AGE_SECONDS,
@@ -118,6 +127,31 @@ export interface Drink {
   event_id: number | null;
   request_id: string | null;
   timestamp: Date;
+}
+
+export interface WaterLog {
+  id: number;
+  player_id: number;
+  drink_type: 'water';
+  points: 0;
+  timestamp: Date;
+}
+
+export interface PowerAction {
+  id: number;
+  power: Power;
+  actor_team_id: number | null;
+  actor_name: string;
+  target_team_id: number | null;
+  target_name: string | null;
+  detail: PowerDetail;
+  created_at: Date;
+}
+
+export interface LeaguePowerState {
+  version: number;
+  nowMs: number;
+  teams: PowerTeam[];
 }
 
 function inviteCode(): string {
@@ -481,7 +515,10 @@ export const fileDb = {
   async getTeams(leagueId: number) {
     return db()`
       SELECT t.id, t.name, t.league_id, t.created_at,
-        COALESCE(SUM(d.points), 0)::int AS total_points,
+        GREATEST(0, COALESCE(SUM(d.points), 0) + (
+          SELECT COALESCE(SUM(a.points), 0) FROM point_adjustments a WHERE a.team_id = t.id
+        ))::int AS total_points,
+        (SELECT COALESCE(SUM(a.points), 0)::int FROM point_adjustments a WHERE a.team_id = t.id) AS power_points,
         COUNT(DISTINCT p.id)::int AS player_count
       FROM teams t
       LEFT JOIN players p ON p.team_id = t.id AND p.league_id = t.league_id
@@ -494,7 +531,10 @@ export const fileDb = {
   async getAllTeams() {
     return db()`
       SELECT t.id, t.name, t.league_id, t.created_at,
-        COALESCE(SUM(d.points), 0)::int AS total_points,
+        GREATEST(0, COALESCE(SUM(d.points), 0) + (
+          SELECT COALESCE(SUM(a.points), 0) FROM point_adjustments a WHERE a.team_id = t.id
+        ))::int AS total_points,
+        (SELECT COALESCE(SUM(a.points), 0)::int FROM point_adjustments a WHERE a.team_id = t.id) AS power_points,
         COUNT(DISTINCT p.id)::int AS player_count
       FROM teams t
       LEFT JOIN players p ON p.team_id = t.id AND p.league_id = t.league_id
@@ -680,13 +720,41 @@ export const fileDb = {
     return rows.length > 0;
   },
 
+  async getWaterHistory(playerId: number): Promise<WaterLog[]> {
+    const rows = await db()`
+      SELECT id, player_id, 'water' AS drink_type, 0 AS points, timestamp
+      FROM water_logs WHERE player_id = ${playerId}
+      ORDER BY timestamp DESC, id DESC LIMIT 50
+    `;
+    return rows as unknown as WaterLog[];
+  },
+
+  async addWaterForAccount(accountId: number, playerId: number, requestId: string | null): Promise<WaterLog | null> {
+    const rows = await db()`
+      INSERT INTO water_logs (player_id, request_id)
+      SELECT p.id, ${requestId}::uuid FROM players p
+      WHERE p.id = ${playerId} AND p.account_id = ${accountId}
+      ON CONFLICT (player_id, request_id) WHERE request_id IS NOT NULL
+      DO UPDATE SET request_id = EXCLUDED.request_id
+      RETURNING id, player_id, 'water' AS drink_type, 0 AS points, timestamp
+    `;
+    return (rows[0] as unknown as WaterLog) || null;
+  },
+
+  async deleteWaterForPlayer(waterId: number, playerId: number): Promise<boolean> {
+    const rows = await db()`DELETE FROM water_logs WHERE id = ${waterId} AND player_id = ${playerId} RETURNING id`;
+    return rows.length > 0;
+  },
+
   async getRecentDrinks(leagueId: number) {
     return db()`
       SELECT d.id, p.name AS player_name, COALESCE(t.name, 'No team') AS team_name,
         d.drink_type, d.points, d.timestamp,
         (SELECT COALESCE(SUM(d2.points), 0)::int FROM drinks d2 WHERE d2.player_id = p.id) AS player_total,
         CASE WHEN t.id IS NULL THEN 0 ELSE (
-          SELECT COALESCE(SUM(d3.points), 0)::int
+          SELECT GREATEST(0, COALESCE(SUM(d3.points), 0) + (
+            SELECT COALESCE(SUM(a.points), 0) FROM point_adjustments a WHERE a.team_id = t.id
+          ))::int
           FROM drinks d3 JOIN players p3 ON p3.id = d3.player_id
           WHERE p3.team_id = t.id AND p3.league_id = ${leagueId}
         ) END AS team_total
@@ -696,6 +764,157 @@ export const fileDb = {
       WHERE p.league_id = ${leagueId}
       ORDER BY d.timestamp DESC, d.id DESC LIMIT 20
     `;
+  },
+
+  /** Raw league state. Teams that have never been settled start with fresh rows. */
+  async readPowerState(leagueId: number): Promise<LeaguePowerState> {
+    const read = () => db()`
+      SELECT lp.version, (EXTRACT(EPOCH FROM NOW()) * 1000)::float8 AS now_ms,
+        t.id, t.name, tp.team_id, tp.rolls, tp.coaster,
+        (EXTRACT(EPOCH FROM tp.accrual_at) * 1000)::float8 AS accrual_ms,
+        (EXTRACT(EPOCH FROM tp.safe_until) * 1000)::float8 AS safe_until_ms,
+        (SELECT COUNT(*)::int FROM players p WHERE p.team_id = t.id) AS player_count,
+        GREATEST(0, (
+          SELECT COALESCE(SUM(d.points), 0) FROM drinks d JOIN players p ON p.id = d.player_id
+          WHERE p.team_id = t.id AND p.league_id = t.league_id
+        ) + (
+          SELECT COALESCE(SUM(a.points), 0) FROM point_adjustments a WHERE a.team_id = t.id
+        ))::int AS score
+      FROM teams t
+      LEFT JOIN league_powers lp ON lp.league_id = t.league_id
+      LEFT JOIN team_powers tp ON tp.team_id = t.id
+      WHERE t.league_id = ${leagueId}
+      ORDER BY t.id
+    `;
+
+    let rows = await read();
+    if (rows.some(row => row.version == null || row.team_id == null)) {
+      await db()`INSERT INTO league_powers (league_id) VALUES (${leagueId}) ON CONFLICT DO NOTHING`;
+      await db()`
+        INSERT INTO team_powers (team_id, rolls)
+        SELECT id, ${POWER_RULES.startingRolls} FROM teams WHERE league_id = ${leagueId}
+        ON CONFLICT DO NOTHING
+      `;
+      rows = await read();
+    }
+
+    return {
+      version: rows.length ? asNumber(rows[0].version) : 0,
+      nowMs: rows.length ? asNumber(rows[0].now_ms) : Date.now(),
+      teams: rows.map(row => ({
+        id: asNumber(row.id),
+        name: String(row.name),
+        score: asNumber(row.score),
+        playerCount: asNumber(row.player_count),
+        rolls: asNumber(row.rolls),
+        accrualMs: asNumber(row.accrual_ms),
+        coaster: Boolean(row.coaster),
+        safeUntilMs: asNumber(row.safe_until_ms),
+      })),
+    };
+  },
+
+  /**
+   * Write team states, and optionally an action with its point changes, in one
+   * statement. Returns null when another request changed the league first.
+   */
+  async commitPowerState(
+    leagueId: number,
+    before: LeaguePowerState,
+    after: PowerTeam[],
+    action?: {
+      power: Power; playerId: number; actor: PowerTeam; target?: PowerTeam; detail: PowerDetail; requestId: string;
+    },
+  ): Promise<{ actionId: number | null } | null> {
+    const states = JSON.stringify(after.map(team => ({
+      team_id: team.id, rolls: team.rolls, accrual_ms: team.accrualMs,
+      coaster: team.coaster, safe_until_ms: team.safeUntilMs,
+    })));
+    const changes = JSON.stringify((action?.detail.changes ?? []).map(change => ({
+      team_id: change.teamId, points: change.points,
+    })));
+    const rows = await db()`
+      WITH locked AS (
+        UPDATE league_powers SET version = version + 1
+        WHERE league_id = ${leagueId} AND version = ${before.version}
+        RETURNING league_id
+      ), saved AS (
+        UPDATE team_powers tp SET rolls = x.rolls, coaster = x.coaster,
+          accrual_at = TO_TIMESTAMP(x.accrual_ms / 1000), safe_until = TO_TIMESTAMP(x.safe_until_ms / 1000)
+        FROM locked, JSONB_TO_RECORDSET(${states}::jsonb)
+          AS x(team_id int, rolls int, accrual_ms float8, coaster boolean, safe_until_ms float8)
+        WHERE tp.team_id = x.team_id
+      ), acted AS (
+        INSERT INTO power_actions (league_id, actor_team_id, actor_player_id, target_team_id,
+          actor_name, target_name, power, detail, request_id)
+        SELECT league_id, ${action?.actor.id ?? null}::int, ${action?.playerId ?? null}::int,
+          ${action?.target?.id ?? null}::int, ${action?.actor.name ?? null}::text, ${action?.target?.name ?? null}::text,
+          ${action?.power ?? null}::text, ${JSON.stringify(action?.detail ?? {})}::jsonb, ${action?.requestId ?? null}::uuid
+        FROM locked WHERE ${Boolean(action)}::boolean
+        RETURNING id
+      ), adjusted AS (
+        INSERT INTO point_adjustments (action_id, team_id, points)
+        SELECT acted.id, x.team_id, x.points
+        FROM acted, JSONB_TO_RECORDSET(${changes}::jsonb) AS x(team_id int, points int)
+      )
+      SELECT (SELECT id FROM acted) AS action_id FROM locked
+    `;
+    if (!rows.length) return null;
+    return { actionId: rows[0].action_id == null ? null : asNumber(rows[0].action_id) };
+  },
+
+  /** Bank any rolls that are due and return the current state. */
+  async settlePowers(leagueId: number): Promise<LeaguePowerState> {
+    const state = await this.readPowerState(leagueId);
+    const teams = settleAll(state.teams, state.nowMs);
+    if (teams.every((team, index) => team === state.teams[index])) return state;
+    const saved = await this.commitPowerState(leagueId, state, teams);
+    // Losing the race means another request already banked the same rolls.
+    return saved ? { ...state, version: state.version + 1, teams } : this.readPowerState(leagueId);
+  },
+
+  async usePower(input: {
+    leagueId: number; playerId: number; teamId: number; power: Power; targetId?: number; requestId: string;
+  }): Promise<PowerAction> {
+    const existing = async () => {
+      const rows = await db()`
+        SELECT id, power, actor_team_id, actor_name, target_team_id, target_name, detail, created_at
+        FROM power_actions WHERE actor_player_id = ${input.playerId} AND request_id = ${input.requestId}::uuid
+      `;
+      return (rows[0] as unknown as PowerAction) || null;
+    };
+    const repeated = await existing();
+    if (repeated) return repeated;
+
+    for (let attempt = 0; attempt < 15; attempt += 1) {
+      // Someone else in the league got there first: wait a moment, then replay
+      // against the new scores.
+      if (attempt) await new Promise(resolve => setTimeout(resolve, Math.random() * 40 * Math.min(attempt, 6)));
+      const state = await this.readPowerState(input.leagueId);
+      const settled = settleAll(state.teams, state.nowMs);
+      const result = playPower({
+        power: input.power, actorId: input.teamId, targetId: input.targetId, teams: settled, nowMs: state.nowMs,
+      });
+      const targeted = input.power === 'attack' || input.power === 'heist';
+      const saved = await this.commitPowerState(input.leagueId, state, result.teams, {
+        power: input.power,
+        playerId: input.playerId,
+        actor: settled.find(team => team.id === input.teamId)!,
+        target: targeted ? settled.find(team => team.id === input.targetId) : undefined,
+        detail: result.detail,
+        requestId: input.requestId,
+      });
+      if (saved) return (await existing())!;
+    }
+    throw new PowerRuleError('Everyone rolled at once. Try again.', 'BUSY');
+  },
+
+  async getPowerActions(leagueId: number, limit = 30): Promise<PowerAction[]> {
+    const rows = await db()`
+      SELECT id, power, actor_team_id, actor_name, target_team_id, target_name, detail, created_at
+      FROM power_actions WHERE league_id = ${leagueId} ORDER BY id DESC LIMIT ${limit}
+    `;
+    return rows as unknown as PowerAction[];
   },
 
   async getActiveEvent(leagueId: number): Promise<Event | null> {

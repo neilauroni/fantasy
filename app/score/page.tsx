@@ -1,368 +1,238 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { HappyHourNotice, useHappyHour } from '@/components/HappyHourBanner';
+import { BeerIcon, ChevronRight, DieIcon, ShotIcon, WaterIcon, WineIcon } from '@/components/icons';
+import { clockTime, nextRollText, ordinal, rollsReady, usePowers } from '@/components/powers';
+import TabBar from '@/components/TabBar';
+
+const DRINKS = [
+  { type: 'beer', label: 'Beer / seltzer', points: 1, Icon: BeerIcon },
+  { type: 'wine', label: 'Wine / mixed', points: 2, Icon: WineIcon },
+  { type: 'shot', label: 'Shot', points: 3, Icon: ShotIcon },
+  { type: 'water', label: 'Water', points: 0, Icon: WaterIcon },
+] as const;
+
+type DrinkType = (typeof DRINKS)[number]['type'];
 
 interface Drink {
   id: number;
-  drink_type: string;
+  drink_type: DrinkType;
   points: number;
   timestamp: string;
 }
 
 interface PlayerStats {
+  id: number;
+  name: string;
   total_points: number;
   drink_count: number;
-  name: string;
   team_id: number | null;
-  team_name: string | null;
+  team_name?: string | null;
 }
 
-interface HappyHourEvent {
-  id: number;
-  league_id: number;
-  multiplier: number;
-  remaining_ms: number;
-}
+const drinkKind = (type: DrinkType) => DRINKS.find(d => d.type === type) ?? DRINKS[0];
 
 export default function ScorePage() {
   const router = useRouter();
-  const [playerId, setPlayerId] = useState<string | null>(null);
-  const [playerName, setPlayerName] = useState('');
-  const [stats, setStats] = useState<PlayerStats | null>(null);
-  const [drinkHistory, setDrinkHistory] = useState<Drink[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [confirmDrink, setConfirmDrink] = useState<{ type: string; points: number; key: number } | null>(null);
-  const toastTimeout = useRef<NodeJS.Timeout | null>(null);
-  const [cooldown, setCooldown] = useState(false);
-  const cooldownTimeout = useRef<NodeJS.Timeout | null>(null);
-
+  const [player, setPlayer] = useState<PlayerStats | null>(null);
+  const [leagueId, setLeagueId] = useState<number>();
   const [canManage, setCanManage] = useState(false);
+  const [history, setHistory] = useState<Drink[]>([]);
 
-  const [happyHour, setHappyHour] = useState<HappyHourEvent | null>(null);
-  const happyHourInterval = useRef<NodeJS.Timeout | null>(null);
-  const countdownInterval = useRef<NodeJS.Timeout | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [cooldown, setCooldown] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [toast, setToast] = useState<{ type: DrinkType; points: number; key: number } | null>(null);
+  const cooldownTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const happyHour = useHappyHour(leagueId);
+  const { view: powers, refresh: refreshPowers } = usePowers();
+  const me = powers?.me;
+  const playerId = player?.id;
 
   useEffect(() => {
     fetch('/api/auth/me')
-      .then(res => res.ok ? res.json() : null)
+      .then(res => (res.ok ? res.json() : null))
       .then(data => {
         if (!data || data.state !== 'ready') {
           router.replace('/');
           return;
         }
-        checkManageAccess();
-        const player = data.player;
-        const league = data.league;
-        setPlayerName(player.name);
-        setPlayerId(player.id.toString());
-        setStats({
-          total_points: player.total_points,
-          drink_count: player.drink_count,
-          name: player.name,
-          team_id: player.team_id ?? null,
-          team_name: player.team_name,
-        });
-
-        fetch(`/api/drinks/${player.id}`)
-          .then(r => r.ok ? r.json() : [])
-          .then(history => setDrinkHistory(Array.isArray(history) ? history : []))
-          .catch(() => {});
-
-        if (league) {
-          const leagueId = league.id.toString();
-          checkHappyHour(leagueId);
-          happyHourInterval.current = setInterval(() => checkHappyHour(leagueId), 10000);
-        }
+        setPlayer(data.player);
+        setLeagueId(data.league?.id);
       })
       .catch(() => router.replace('/'));
 
+    // Only a league owner (locked or unlocked) or an administrator sees Manage.
+    fetch('/api/auth/manage-access')
+      .then(res => setCanManage(res.ok))
+      .catch(() => setCanManage(false));
+
     return () => {
-      if (happyHourInterval.current) clearInterval(happyHourInterval.current);
-      if (countdownInterval.current) clearInterval(countdownInterval.current);
+      clearTimeout(cooldownTimer.current);
+      clearTimeout(toastTimer.current);
     };
   }, [router]);
 
-  // Only a league owner (locked or unlocked) or an administrator sees Manage.
-  const checkManageAccess = async () => {
+  const refreshHistory = useCallback(async () => {
+    if (!playerId) return;
     try {
-      const response = await fetch('/api/auth/manage-access');
-      setCanManage(response.ok);
-    } catch {
-      setCanManage(false);
+      const response = await fetch(`/api/drinks/${playerId}`);
+      const data = response.ok ? await response.json() : null;
+      if (Array.isArray(data)) setHistory(data);
+    } catch (error) {
+      console.error('Error loading drinks:', error);
     }
+  }, [playerId]);
+
+  useEffect(() => {
+    refreshHistory();
+  }, [refreshHistory]);
+
+  const refreshAll = async () => {
+    const [response] = await Promise.all([fetch(`/api/players/${playerId}`), refreshHistory(), refreshPowers()]);
+    if (response.ok) setPlayer(await response.json());
   };
 
-  const multiplier = happyHour ? happyHour.multiplier : 1;
-
-  const addDrink = async (drinkType: 'beer' | 'wine' | 'shot') => {
-    if (!playerId) return;
-    if (cooldown) return;
-
-    setLoading(true);
+  const addDrink = async (type: DrinkType) => {
+    if (!playerId || cooldown || saving) return;
+    setSaving(true);
+    setProblem('');
     setCooldown(true);
-    if (cooldownTimeout.current) clearTimeout(cooldownTimeout.current);
-    cooldownTimeout.current = setTimeout(() => setCooldown(false), 1500);
-
-    const requestId = crypto.randomUUID();
+    clearTimeout(cooldownTimer.current);
+    cooldownTimer.current = setTimeout(() => setCooldown(false), 1500);
 
     try {
       const response = await fetch('/api/drinks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          drink_type: drinkType,
-          request_id: requestId,
-        }),
+        body: JSON.stringify({ drink_type: type, request_id: crypto.randomUUID() }),
       });
-
-      if (response.ok) {
-        const drink = await response.json();
-        if (toastTimeout.current) clearTimeout(toastTimeout.current);
-        setConfirmDrink({ type: drinkType, points: drink.points, key: Date.now() });
-        toastTimeout.current = setTimeout(() => setConfirmDrink(null), 1800);
-        await refreshPlayerStats(playerId!);
-      } else if (response.status === 409) {
-        // Stale selection or duplicate — refresh state
-        await refreshPlayerStats(playerId!);
+      const drink = await response.json();
+      if (!response.ok) {
+        setProblem(drink.error);
+        throw new Error(drink.error);
       }
+      clearTimeout(toastTimer.current);
+      setToast({ type, points: drink.points, key: Date.now() });
+      toastTimer.current = setTimeout(() => setToast(null), 1800);
     } catch (error) {
       console.error('Error adding drink:', error);
+      setProblem(message => message || 'That didn’t save. Check your signal, then tap it again.');
     }
-    setLoading(false);
+    await refreshAll().catch(() => {});
+    setSaving(false);
   };
 
-  const deleteDrink = async (drinkId: number) => {
-    if (!confirm('Remove this drink?')) return;
-
+  const removeDrink = async (drink: Drink) => {
+    if (!confirm(`Remove this ${drinkKind(drink.drink_type).label.toLowerCase()}?`)) return;
+    setProblem('');
     try {
-      const response = await fetch(`/api/drinks?id=${drinkId}`, {
-        method: 'DELETE',
-      });
-
-      if (response.ok && playerId) {
-        await refreshPlayerStats(playerId!);
-      }
+      const response = await fetch(`/api/drinks?id=${drink.id}${drink.drink_type === 'water' ? '&type=water' : ''}`, { method: 'DELETE' });
+      if (!response.ok && response.status !== 404) throw new Error(String(response.status));
+      await refreshAll();
     } catch (error) {
-      console.error('Error deleting drink:', error);
+      console.error('Error removing drink:', error);
+      setProblem('That wasn’t removed. Check your signal, then try again.');
     }
   };
 
-  const refreshPlayerStats = async (id: string) => {
-    try {
-      const response = await fetch(`/api/players/${id}`);
-      if (response.ok) {
-        const player = await response.json();
-        setStats({
-          total_points: player.total_points,
-          drink_count: player.drink_count,
-          name: player.name,
-          team_id: player.team_id ?? null,
-          team_name: player.team_name,
-        });
-        const historyResponse = await fetch(`/api/drinks/${id}`);
-        if (historyResponse.ok) {
-          const history = await historyResponse.json();
-          setDrinkHistory(Array.isArray(history) ? history : []);
-        }
-      }
-    } catch (error) {
-      console.error('Error refreshing player stats:', error);
-    }
-  };
-
-  const checkHappyHour = async (leagueId: string) => {
-    try {
-      const response = await fetch(`/api/events/active?leagueId=${leagueId}`);
-      const data = await response.json();
-      if (data && data.remaining_ms > 0) {
-        setHappyHour(data);
-        if (countdownInterval.current) clearInterval(countdownInterval.current);
-        countdownInterval.current = setInterval(() => {
-          setHappyHour(prev => {
-            if (!prev) return null;
-            const newRemaining = prev.remaining_ms - 1000;
-            if (newRemaining <= 0) {
-              if (countdownInterval.current) clearInterval(countdownInterval.current);
-              return null;
-            }
-            return { ...prev, remaining_ms: newRemaining };
-          });
-        }, 1000);
-      } else {
-        setHappyHour(null);
-        if (countdownInterval.current) clearInterval(countdownInterval.current);
-      }
-    } catch (error) {
-      console.error('Error checking happy hour:', error);
-    }
-  };
-
-  const formatCountdown = (ms: number): string => {
-    const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-  };
-
-  const formatTime = (timestamp: string) => {
-    const date = new Date(timestamp);
-    return date.toLocaleTimeString('en-US', {
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: true
-    });
-  };
-
-  const drinkEmoji: Record<string, string> = {
-    beer: '\u{1F37A}',
-    wine: '\u{1F378}',
-    shot: '\u{1F943}',
-  };
-
-  const drinkLabel: Record<string, string> = {
-    beer: 'Beer/Seltzer',
-    wine: 'Wine/Mixed',
-    shot: 'Shot',
-  };
+  const toastKind = toast && drinkKind(toast.type);
+  const teamLine = me
+    ? `${me.name}, ${ordinal(me.place)} place`
+    : player ? (player.team_id === null ? 'Free Agent' : player.team_name || 'Free Agent') : '';
 
   return (
-    <div className="h-screen bg-app-bg flex flex-col overflow-hidden">
-      {/* Toast */}
-      {confirmDrink && (
-        <div key={confirmDrink.key} className="fixed inset-x-0 z-50 flex justify-center pointer-events-none" style={{ top: 'calc(env(safe-area-inset-top) + 80px)' }}>
-          <div className="animate-toast-life bg-app-card border border-app-separator rounded-2xl px-8 py-5 shadow-2xl text-center">
-            <div className="text-4xl mb-2">{drinkEmoji[confirmDrink.type]}</div>
-            <div className="text-white font-semibold text-base">{drinkLabel[confirmDrink.type]}</div>
-            <div className="text-app-green font-bold text-2xl mt-1">+{confirmDrink.points} pts</div>
+    <div className="h-dvh bg-app-bg flex flex-col overflow-hidden tabular-nums">
+      {toast && toastKind && (
+        <div key={toast.key} role="status" className="fixed inset-x-0 z-50 flex justify-center pointer-events-none" style={{ top: 'calc(env(safe-area-inset-top) + 84px)' }}>
+          <div className="animate-toast-life bg-app-elevated border border-app-separator rounded-2xl px-6 py-4 shadow-2xl flex items-center gap-3">
+            <toastKind.Icon size={28} className="text-app-accent" />
+            <span className="text-[17px] font-semibold">{toastKind.label}{toast.points > 0 ? `, +${toast.points}` : ' logged'}</span>
           </div>
         </div>
       )}
 
-      {/* Header */}
-      <header className="bg-app-card/80 backdrop-blur-lg border-b border-app-separator shrink-0 z-40" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
-        <div className="px-5 py-3">
-          <h1 className="text-lg font-bold text-white">{playerName || 'Loading...'}</h1>
-          <p className="text-label-secondary text-sm">
-            {stats && stats.team_id === null ? 'Free Agent' : stats?.team_name || 'Free Agent'}
+      <header className="shrink-0" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+        <div className="max-w-lg mx-auto px-5 pt-3 pb-4 flex items-end justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="text-[26px] leading-[30px] font-bold tracking-tight truncate">{player?.name ?? 'Loading'}</h1>
+            <p className="mt-[3px] min-h-[20px] text-sm text-label-secondary truncate">{teamLine}</p>
+          </div>
+          <p className="flex items-baseline gap-1.5 whitespace-nowrap">
+            <span className="text-[44px] leading-[44px] font-bold">{me ? me.score : player?.total_points ?? 0}</span>
+            <span className="text-[15px] text-label-secondary">{me ? 'team points' : 'points'}</span>
           </p>
         </div>
       </header>
 
-      {/* Happy Hour Banner */}
-      {happyHour && (
-        <div className="animate-pulse-glow bg-app-yellow/10 border-b border-app-yellow/20 text-center py-2.5 px-4 shrink-0">
-          <div className="text-app-yellow font-bold text-sm">HAPPY HOUR &mdash; {happyHour.multiplier}X POINTS</div>
-          <div className="text-app-yellow/70 text-xs font-medium">{formatCountdown(happyHour.remaining_ms)} remaining</div>
-        </div>
-      )}
+      <main className="flex-1 overflow-y-auto min-h-0">
+        <div className="max-w-lg mx-auto px-4 flex flex-col gap-3.5" style={{ paddingBottom: 'calc(76px + env(safe-area-inset-bottom))' }}>
+          <HappyHourNotice happyHour={happyHour} />
 
-      {/* Scrollable Content */}
-      <div className="flex-1 overflow-y-auto min-h-0">
-        <div className="px-4 pt-4" style={{ paddingBottom: 'max(96px, calc(76px + env(safe-area-inset-bottom)))' }}>
-          {/* Stats */}
-          <div className="grid grid-cols-2 gap-3 mb-6">
-            <div className="bg-app-card rounded-2xl p-4 text-center">
-              <div className="text-3xl font-bold text-app-accent">{stats?.total_points || 0}</div>
-              <div className="text-label-secondary text-xs mt-1">Total Points</div>
-            </div>
-            <div className="bg-app-card rounded-2xl p-4 text-center">
-              <div className="text-3xl font-bold text-app-blue">{stats?.drink_count || 0}</div>
-              <div className="text-label-secondary text-xs mt-1">Total Drinks</div>
-            </div>
-          </div>
+          <section aria-label="Log a drink" className="grid grid-cols-2 gap-3">
+            {DRINKS.map(({ type, label, points, Icon }) => (
+              <button
+                key={type} type="button" onClick={() => addDrink(type)} disabled={saving || cooldown || !playerId}
+                className="relative overflow-hidden min-h-[112px] rounded-2xl bg-app-card active:bg-app-elevated disabled:opacity-50 p-4 flex flex-col justify-between items-start text-left"
+              >
+                {cooldown && <span aria-hidden="true" className="absolute bottom-0 left-0 h-1 bg-app-accent/60 animate-cooldown-fill" />}
+                <Icon size={30} className="text-app-accent" />
+                <span className="w-full flex items-baseline justify-between gap-2">
+                  <span className="text-base font-semibold">{label}</span>
+                  <span className={`text-[15px] ${happyHour && points ? 'text-app-yellow font-semibold' : 'text-label-soft'}`}>
+                    +{points * (happyHour?.multiplier ?? 1)}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </section>
 
-          {/* Drink Buttons */}
-          <div className="grid grid-cols-3 gap-3 mb-6">
-            {(['beer', 'wine', 'shot'] as const).map((type) => {
-              const basePoints = type === 'beer' ? 1 : type === 'wine' ? 2 : 3;
+          {problem && <p role="alert" className="rounded-xl bg-app-elevated px-4 py-3 text-[15px]">{problem}</p>}
+
+          {me && (
+            <Link href="/rolls" className="rounded-2xl bg-app-card active:bg-app-elevated px-4 py-3.5 flex items-center gap-3.5">
+              <DieIcon size={30} className={me.rolls ? 'text-app-accent' : 'text-label-secondary'} />
+              <span className="flex-1">
+                <span className="block text-[17px] leading-[22px] font-semibold">{rollsReady(me.rolls)}</span>
+                <span className="block text-sm text-label-secondary">{nextRollText(me)}</span>
+              </span>
+              <ChevronRight size={16} className="text-label-secondary" />
+            </Link>
+          )}
+
+          <section aria-label="Recent drinks" className="rounded-2xl bg-app-card px-4 pt-3 pb-1">
+            <div className="flex items-baseline justify-between gap-3 mb-0.5">
+              <h2 className="text-[15px] font-semibold text-label-secondary">Recent drinks</h2>
+              {player && (
+                <span className="text-sm text-label-secondary">
+                  You: {player.total_points} from {player.drink_count} {player.drink_count === 1 ? 'drink' : 'drinks'}
+                </span>
+              )}
+            </div>
+            {history.length === 0 && <p className="py-6 text-center text-label-secondary">Nothing logged yet. Tap a button above.</p>}
+            {history.map(drink => {
+              const { label } = drinkKind(drink.drink_type);
+              const time = clockTime(drink.timestamp);
               return (
-                <button
-                  key={type}
-                  onClick={() => addDrink(type)}
-                  disabled={loading || !playerId || cooldown}
-                  className="relative overflow-hidden bg-app-card active:bg-app-elevated disabled:opacity-40 text-white rounded-2xl py-5 px-3 transition-all"
-                >
-                  {cooldown && (
-                    <div className="absolute bottom-0 left-0 h-1 bg-app-green/40 animate-cooldown-fill rounded-b-2xl" />
-                  )}
-                  <div className="text-3xl mb-2">{drinkEmoji[type]}</div>
-                  <div className="text-sm font-semibold">{drinkLabel[type]}</div>
-                  <div className={`text-xs mt-1 ${multiplier > 1 ? 'text-app-yellow font-bold' : 'text-label-secondary'}`}>
-                    {multiplier > 1 ? `${basePoints * multiplier} pts (${multiplier}X)` : `${basePoints} pt${basePoints > 1 ? 's' : ''}`}
-                  </div>
-                </button>
+                <div key={`${drink.drink_type === 'water' ? 'water' : 'drink'}-${drink.id}`} className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-2.5 items-center min-h-[46px]">
+                  <span className="truncate"><span className="font-medium">{label}</span> <span className="text-sm text-label-secondary">{time}</span></span>
+                  <span className="font-semibold">+{drink.points}</span>
+                  <button type="button" onClick={() => removeDrink(drink)} aria-label={`Remove ${label} from ${time}`} className="min-h-[44px] pl-2 text-sm text-label-secondary active:text-app-red">
+                    Remove
+                  </button>
+                </div>
               );
             })}
-          </div>
-
-          {/* Drink History */}
-          <div className="bg-app-card rounded-2xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-app-separator">
-              <h2 className="text-base font-bold text-white">Recent Drinks</h2>
-            </div>
-            {drinkHistory.length === 0 ? (
-              <div className="p-8 text-center text-label-secondary text-sm">
-                No drinks yet. Tap a button above to get started!
-              </div>
-            ) : (
-              <div className="divide-y divide-app-separator">
-                {drinkHistory.map((drink) => (
-                  <div key={drink.id} className="px-4 py-3 flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <span className="text-2xl">{drinkEmoji[drink.drink_type]}</span>
-                      <div>
-                        <div className="text-white text-sm font-medium capitalize">{drink.drink_type}</div>
-                        <div className="text-label-tertiary text-xs">{formatTime(drink.timestamp)}</div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <span className="text-app-accent font-semibold text-sm">+{drink.points}</span>
-                      <button
-                        onClick={() => deleteDrink(drink.id)}
-                        className="text-label-quaternary active:text-app-red text-xs px-2 py-1 rounded-lg transition-colors"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          </section>
         </div>
-      </div>
+      </main>
 
-      {/* Bottom Tab Bar */}
-      <nav className="fixed bottom-0 inset-x-0 bg-app-card/90 backdrop-blur-xl border-t border-app-separator z-50">
-        <div className="flex items-stretch justify-around max-w-lg mx-auto" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
-          <button onClick={() => router.push('/dashboard')} className="flex-1 flex flex-col items-center pt-2 pb-1 text-label-tertiary active:text-app-accent transition-colors">
-            <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="12" width="5" height="9" rx="1" />
-              <rect x="9.5" y="4" width="5" height="17" rx="1" />
-              <rect x="16" y="8" width="5" height="13" rx="1" />
-            </svg>
-            <span className="text-[10px] mt-0.5 font-medium">Leaderboard</span>
-          </button>
-          <button className="flex-1 flex flex-col items-center pt-2 pb-1 text-app-accent">
-            <svg className="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M12 8v8M8 12h8" />
-            </svg>
-            <span className="text-[10px] mt-0.5 font-medium">Score</span>
-          </button>
-          {canManage && (
-            <button onClick={() => router.push('/manage')} className="flex-1 flex flex-col items-center pt-2 pb-1 text-label-tertiary active:text-app-accent transition-colors">
-              <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-                <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
-              </svg>
-              <span className="text-[10px] mt-0.5 font-medium">Manage</span>
-            </button>
-          )}
-        </div>
-      </nav>
+      <TabBar active="score" canManage={canManage} />
     </div>
   );
 }

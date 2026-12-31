@@ -289,7 +289,7 @@ export default function SignupPage() {
             <button
               onClick={handleLogin}
               disabled={!username.trim() || !password || loading}
-              className="w-full bg-app-accent active:opacity-80 disabled:opacity-40 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
+              className="w-full bg-app-accent active:opacity-80 disabled:opacity-40 text-app-ink font-semibold py-3.5 px-4 rounded-xl transition-opacity"
             >
               {loading ? 'Logging in...' : 'Log In'}
             </button>
@@ -354,7 +354,7 @@ export default function SignupPage() {
             <button
               onClick={handleRegister}
               disabled={!username.trim() || !password || !confirmPassword || loading}
-              className="w-full bg-app-green active:opacity-80 disabled:opacity-40 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
+              className="w-full bg-app-green active:opacity-80 disabled:opacity-40 text-app-ink font-semibold py-3.5 px-4 rounded-xl transition-opacity"
             >
               {loading ? 'Creating account...' : 'Create Account'}
             </button>
@@ -427,7 +427,7 @@ export default function SignupPage() {
             </button>
             <button
               onClick={() => setMode('create-league')}
-              className="w-full bg-app-green active:opacity-80 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
+              className="w-full bg-app-green active:opacity-80 text-app-ink font-semibold py-3.5 px-4 rounded-xl transition-opacity"
             >
               Create a League
             </button>
@@ -478,7 +478,7 @@ export default function SignupPage() {
               <button
                 onClick={handleJoinLeague}
                 disabled={!inviteCode.trim() || loading}
-                className="flex-1 bg-app-accent active:opacity-80 disabled:opacity-40 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
+                className="flex-1 bg-app-accent active:opacity-80 disabled:opacity-40 text-app-ink font-semibold py-3.5 px-4 rounded-xl transition-opacity"
               >
                 {loading ? 'Joining...' : 'Join'}
               </button>
@@ -515,7 +515,7 @@ export default function SignupPage() {
               <button
                 onClick={handleCreateLeague}
                 disabled={!leagueName.trim() || loading}
-                className="flex-1 bg-app-green active:opacity-80 disabled:opacity-40 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
+                className="flex-1 bg-app-green active:opacity-80 disabled:opacity-40 text-app-ink font-semibold py-3.5 px-4 rounded-xl transition-opacity"
               >
                 {loading ? 'Creating...' : 'Create League'}
               </button>

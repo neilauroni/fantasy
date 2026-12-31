@@ -28,11 +28,14 @@ app/
 ├── page.tsx            # Home — redirects to /signup
 ├── not-found.tsx       # 404 page
 ├── signup/page.tsx     # Auth + onboarding (client component)
-├── dashboard/page.tsx  # Leaderboard + ticker + bottom nav (client component)
+├── dashboard/page.tsx  # Leaderboard + recap + bottom nav (client component)
 ├── score/page.tsx      # Drink logging + bottom nav (client component)
+├── rolls/page.tsx      # Spend saved rolls on powers (client component)
+├── wheel/page.tsx      # Chaos wheel (client component)
 ├── admin/page.tsx      # Admin console (client component)
 ├── manage/page.tsx     # Team/player management + bottom nav (client component)
 └── api/                # BACKEND — do not modify
+components/             # Shared UI: TabBar, icons, happy hour, roll helpers (powers.ts)
 lib/                    # BACKEND — do not modify
 public/                 # Static assets (PWA icons, manifest.json)
 ```
@@ -43,10 +46,13 @@ public/                 # Static assets (PWA icons, manifest.json)
 Multi-step form with modes: `auth` → `register` → `choose-league` (multi-league accounts) / `league-choice` → `join-league`/`create-league`. Joining or creating a league atomically creates an account-linked **free agent** player and returns auth state `ready`, so there is no separate name/team step. Uses `router.replace` after login or session restore so Back does not return to the form. Redirects to `/dashboard` when complete.
 
 ### `/dashboard` — Live Leaderboard
-Main experience with bottom tab bar. Polls every 5-10s for teams, recent drinks, and happy hour status. Features: expandable team rows with player stats, live scrolling ticker, happy hour countdown banner, user menu dropdown with sign out and admin link.
+Main experience with bottom tab bar. Polls every 5-10s for teams, recent drinks, and happy hour status. Features: rolls-ready link, expandable team rows with player stats, latest activity, a "While you were away" recap of rivals' rolls (last seen id kept in `localStorage`), happy hour countdown banner, user menu dropdown with sign out and admin link.
 
 ### `/score` — Drink Logging
-Player-specific drink entry with bottom tab bar. Three quick-add buttons (Beer=1pt, Wine=2pt, Shot=3pt). 1.5s cooldown between entries. Shows drink history with delete option. Points multiplied during Happy Hour. Toast notification on drink add.
+Player-specific drink entry with bottom tab bar. Four quick-add buttons (Beer=1pt, Wine=2pt, Shot=3pt, Water=0pt). 1.5s cooldown between entries. Shows drink history with delete option. Points multiplied during Happy Hour. Toast notification on drink add.
+
+### `/rolls` and `/wheel` — Rolls & Powers
+Teams earn a roll every 30 minutes and can save as many as their place (1st saves 1, 5th saves 5). `/rolls` lists the powers, picks a target, and shows the result; `/wheel` spins the Chaos wheel. The server decides every outcome, and pages only animate to it.
 
 ### `/admin` — Admin Console
 Global-administrator only (`GET /api/auth/me` → `account.isAdmin`; checked before auth state `ready` so an admin with no league persona still gets in). No bottom tab bar. Trigger Happy Hour per league, create blank teams, delete leagues/teams, assign free agents, move/unassign players, and browse registered users via `GET /api/admin/users`.
@@ -72,6 +78,7 @@ Teams:    GET /api/teams?leagueId= | POST { name, leagueId } | DELETE | GET [id]
           POST manage { teamId, playerId } | PATCH manage { teamId, newName }
 Players:  GET /api/players?leagueId= | GET [id] | DELETE manage?id= | PATCH manage { playerId, newTeamId }
 Drinks:   POST /api/drinks | GET [playerId] | GET recent?leagueId= | DELETE
+Powers:   GET /api/powers | POST { power, target_team_id?, request_id }
 Events:   GET /api/events/active?leagueId= | POST active?leagueId=
 Admin:    GET /api/admin/users
 ```
@@ -102,23 +109,25 @@ interface RegisteredUser { id: number; username: string; is_admin: boolean; crea
 ## Styling
 
 ### Design System — iOS Dark Mode
-Pure black background with elevated card surfaces, inspired by native iOS dark mode. Optimized for iPhone Add to Home Screen (standalone PWA).
+Near-black background with elevated card surfaces, inspired by native iOS dark mode. Optimized for iPhone Add to Home Screen (standalone PWA).
 
 ### Theme Colors (Tailwind `app-*` and `label-*` prefixes)
-- `app-bg: #000000` — page background (pure black)
-- `app-card: #1c1c1e` — card surfaces
-- `app-elevated: #2c2c2e` — inputs, secondary surfaces
-- `app-tertiary: #3a3a3c` — hover/active states
-- `app-separator: #38383a` — borders, dividers
-- `app-accent: #ff6b00` — primary orange accent
+- `app-bg: #0d0e10` — page background
+- `app-card: #1a1b1f` — card surfaces
+- `app-elevated: #26282d` — inputs, secondary surfaces
+- `app-tertiary: #34363c` — hover/active states
+- `app-separator: #2b2d32` — borders, dividers
+- `app-accent: #ff8a3d` — primary orange accent
+- `app-ink: #16100b` — text on accent and green buttons
 - `app-green: #30d158` — success, confirmations
 - `app-blue: #0a84ff` — links, info actions
 - `app-red: #ff453a` — destructive actions, errors
 - `app-yellow: #ffd60a` — happy hour, warnings
 - `label-primary: #ffffff` — primary text
-- `label-secondary: #8e8e93` — secondary text
-- `label-tertiary: #636366` — tertiary/muted text
-- `label-quaternary: #48484a` — disabled/faint text
+- `label-secondary: #a9acb4` — secondary text
+- `label-soft: #c9cbd1` — supporting text on cards
+- `label-tertiary: #92959e` — tertiary/muted text
+- `label-quaternary: #858892` — disabled/faint text
 
 ### Custom Animations
 - `toast-life` (1.8s) — drink confirmation popup (slide up/fade)
@@ -152,14 +161,14 @@ Players enter a league unassigned (`team_id === null`) and are labeled **Free Ag
 Beer/Seltzer = 1pt, Wine/Mixed = 2pt, Shot = 3pt. Multiplied during Happy Hour (default 2x). Points calculated server-side when drink is logged.
 
 ### UI Conventions
-- Pure black background everywhere (`bg-app-bg`)
+- Near-black background everywhere (`bg-app-bg`)
 - iOS-style cards with `rounded-2xl` corners
 - Orange accent for primary actions
 - `active:` states for touch (not `hover:`)
 - Loading/disabled states use `opacity-40`
 - `window.confirm()` for destructive actions
 - Inline error messages
-- No modals — expandable sections and inline forms
+- No modals except the dashboard's roll recap — expandable sections and inline forms
 - Backend error bodies (`{ error, code }`) are displayed rather than generic text
 - Error codes to recognize: `MANAGE_AUTH_REQUIRED`, `INVALID_MANAGE_PASSWORD`, `MANAGE_AUTH_UNAVAILABLE`, `REGISTERED_PLAYER_REQUIRED`, `PLAYER_ALREADY_ASSIGNED`, `PLAYER_NAME_CONFLICT`, `CROSS_LEAGUE_MOVE`
 - Bottom tab bar for main navigation

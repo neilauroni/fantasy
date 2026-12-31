@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import TabBar from '@/components/TabBar';
 
 interface Player {
   id: number;
@@ -270,36 +271,6 @@ export default function ManagePage() {
 
   const freeAgents = players.filter(p => p.team_id === null);
 
-  const bottomNav = (
-    <nav className="fixed bottom-0 inset-x-0 bg-app-card/90 backdrop-blur-xl border-t border-app-separator z-50">
-      <div className="flex items-stretch justify-around max-w-lg mx-auto" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
-        <button onClick={() => router.push('/dashboard')} className="flex-1 flex flex-col items-center pt-2 pb-1 text-label-tertiary active:text-app-accent transition-colors">
-          <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="12" width="5" height="9" rx="1" />
-            <rect x="9.5" y="4" width="5" height="17" rx="1" />
-            <rect x="16" y="8" width="5" height="13" rx="1" />
-          </svg>
-          <span className="text-[10px] mt-0.5 font-medium">Leaderboard</span>
-        </button>
-        <button onClick={() => router.push('/score')} className="flex-1 flex flex-col items-center pt-2 pb-1 text-label-tertiary active:text-app-accent transition-colors">
-          <svg className="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="10" />
-            <path d="M12 8v8M8 12h8" />
-          </svg>
-          <span className="text-[10px] mt-0.5 font-medium">Score</span>
-        </button>
-        <button className="flex-1 flex flex-col items-center pt-2 pb-1 text-app-accent">
-          <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-            <circle cx="9" cy="7" r="4" />
-            <path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
-          </svg>
-          <span className="text-[10px] mt-0.5 font-medium">Manage</span>
-        </button>
-      </div>
-    </nav>
-  );
-
   const shell = (body: React.ReactNode) => (
     <div className="h-screen bg-app-bg flex flex-col overflow-hidden">
       <header className="bg-app-card/80 backdrop-blur-lg border-b border-app-separator shrink-0 z-40" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
@@ -325,7 +296,7 @@ export default function ManagePage() {
         </div>
       </div>
 
-      {bottomNav}
+      <TabBar active="manage" canManage />
     </div>
   );
 
@@ -368,7 +339,7 @@ export default function ManagePage() {
         <button
           onClick={unlock}
           disabled={!managePassword || unlocking}
-          className="w-full mt-4 bg-app-accent active:opacity-80 disabled:opacity-40 text-white font-semibold py-3.5 px-4 rounded-xl transition-opacity"
+          className="w-full mt-4 bg-app-accent active:opacity-80 disabled:opacity-40 text-app-ink font-semibold py-3.5 px-4 rounded-xl transition-opacity"
         >
           {unlocking ? 'Unlocking...' : 'Unlock'}
         </button>
@@ -403,7 +374,7 @@ export default function ManagePage() {
           <button
             onClick={createTeam}
             disabled={!newTeamName.trim()}
-            className="bg-app-green active:opacity-80 disabled:opacity-40 text-white font-semibold py-3 px-5 rounded-xl transition-opacity text-sm"
+            className="bg-app-green active:opacity-80 disabled:opacity-40 text-app-ink font-semibold py-3 px-5 rounded-xl transition-opacity text-sm"
           >
             Create
           </button>
@@ -449,7 +420,7 @@ export default function ManagePage() {
               <button
                 onClick={assignFreeAgent}
                 disabled={!assignTeamId || !assignPlayerId}
-                className="bg-app-accent active:opacity-80 disabled:opacity-40 text-white font-semibold py-3 px-5 rounded-xl transition-opacity text-sm"
+                className="bg-app-accent active:opacity-80 disabled:opacity-40 text-app-ink font-semibold py-3 px-5 rounded-xl transition-opacity text-sm"
               >
                 Assign
               </button>

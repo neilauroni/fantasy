@@ -28,9 +28,17 @@ Do not run migrations against an unidentified database. Take a restorable Neon s
 
 Migration 002 keeps sessions that had already passed the old 30-day lifetime expired. Sessions that were still valid when the migration began receive a new 180-day expiry.
 
+### Add rolls and powers (migration 003)
+
+1. Confirm migration `002_registered_memberships_and_sessions` is recorded in `schema_migrations`.
+2. Apply `003_rolls_and_powers.sql` in one operation **before** deploying the matching app: team totals read its tables. It only creates tables and gives each existing team one roll, so the previous app keeps working after it runs, and running it twice is safe.
+3. Deploy the backend and frontend together.
+
+To roll back, redeploy the previous app. The new tables can stay: drink records are never changed by powers.
+
 ## Fresh database
 
-Apply `schema.sql`; do not also apply migrations `001` or `002`.
+Apply `schema.sql`; do not also apply migrations `001`, `002` or `003`.
 
 ## Rollback
 

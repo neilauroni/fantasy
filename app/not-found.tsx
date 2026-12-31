@@ -11,7 +11,7 @@ export default function NotFound() {
         </p>
         <Link
           href="/dashboard"
-          className="inline-block bg-app-accent text-white font-semibold py-3 px-8 rounded-xl active:opacity-80 transition-opacity"
+          className="inline-block bg-app-accent text-app-ink font-semibold py-3 px-8 rounded-xl active:opacity-80 transition-opacity"
         >
           Go to Dashboard
         </Link>

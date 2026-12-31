@@ -470,7 +470,7 @@ export default function AdminPage() {
               />
               <button
                 onClick={createTeam}
-                className="bg-app-green active:opacity-80 text-white font-semibold py-2.5 px-4 rounded-xl transition-opacity text-sm"
+                className="bg-app-green active:opacity-80 text-app-ink font-semibold py-2.5 px-4 rounded-xl transition-opacity text-sm"
               >
                 Create
               </button>
@@ -531,7 +531,7 @@ export default function AdminPage() {
                 <button
                   onClick={assignFreeAgent}
                   disabled={!assignPlayerId || !assignTeamId}
-                  className="bg-app-accent active:opacity-80 disabled:opacity-40 text-white font-semibold py-2.5 px-4 rounded-xl transition-opacity text-sm"
+                  className="bg-app-accent active:opacity-80 disabled:opacity-40 text-app-ink font-semibold py-2.5 px-4 rounded-xl transition-opacity text-sm"
                 >
                   Assign
                 </button>

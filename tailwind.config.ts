@@ -10,12 +10,13 @@ const config: Config = {
     extend: {
       colors: {
         app: {
-          bg: "#000000",
-          card: "#1c1c1e",
-          elevated: "#2c2c2e",
-          tertiary: "#3a3a3c",
-          separator: "#38383a",
-          accent: "#ff6b00",
+          bg: "#0D0E10",
+          card: "#1A1B1F",
+          elevated: "#26282D",
+          tertiary: "#34363C",
+          separator: "#2B2D32",
+          accent: "#FF8A3D",
+          ink: "#16100B",
           green: "#30d158",
           blue: "#0a84ff",
           red: "#ff453a",
@@ -24,9 +25,10 @@ const config: Config = {
         },
         label: {
           primary: "#ffffff",
-          secondary: "#8e8e93",
-          tertiary: "#636366",
-          quaternary: "#48484a",
+          soft: "#C9CBD1",
+          secondary: "#A9ACB4",
+          tertiary: "#92959E",
+          quaternary: "#858892",
         },
       },
       keyframes: {
