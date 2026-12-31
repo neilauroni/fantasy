@@ -40,6 +40,7 @@
 - `power_actions`: history of powers used, with an idempotency UUID per player.
 - `point_adjustments`: points moved by powers. A team's total is its drinks plus these, never below zero.
 - `water_logs`: water, worth no points and kept out of `drinks`.
+- `cabo_tables`: one live Cabo card table per league, as JSON with a version number for optimistic locking. It includes hidden cards.
 
 An account owns one persona per league and may own personas across leagues. Every player must reference a registered account. `players.league_id` is authoritative; a session's selected player is the selected league. Team/league consistency and normalized uniqueness are enforced by database constraints.
 
@@ -60,6 +61,7 @@ League deletion cascades through league data, selected-session players use `ON D
 | Players | `PATCH/DELETE /api/players/manage` | Same-league move or unassign a player |
 | Drinks | `POST/DELETE /api/drinks`, `GET /api/drinks/[playerId]`, `GET /api/drinks/recent` | Score, undo, history, and league activity feed |
 | Powers | `GET/POST /api/powers` | The league's rolls, places, and power history; use a power |
+| Cabo | `GET/POST /api/cabo` | The league's card table as this player may see it; make a move |
 | Events | `GET/POST /api/events/active` | Read or manually start a league happy hour |
 | Admin | `GET /api/admin/users` | Safe global registered-account and league-membership list for administrators |
 
@@ -72,6 +74,7 @@ Dynamic route parameters are promises in the current Next.js handlers and are aw
 - Roll rules live in `lib/powers.ts` (`POWER_RULES`) as pure functions. A team earns a roll every 30 minutes up to its place (1st saves 1, 5th saves 5). There is no scheduler: due rolls are banked on the next request.
 - Powers read the league, compute the result, and write everything in one statement guarded by `league_powers.version`, retrying when another request got there first.
 - Coasters are secret. Never expose a rival's Coaster in a response.
+- Cabo is a side game and never touches drinks, points, or rolls. Its rules are pure functions in `lib/cabo.ts`. Send browsers only `caboView`, never the stored state, which holds everyone's hidden cards.
 - An active event multiplies the stored points. Happy hour is manual-only and defaults to 10 minutes at 2x.
 - Invite codes are six uppercase characters chosen from a reduced, unambiguous alphabet.
 - Player-name uniqueness is case-insensitive within a league and database-enforced.
@@ -94,7 +97,7 @@ Dynamic route parameters are promises in the current Next.js handlers and are aw
 - Optional: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_PHONE_NUMBER` for `lib/twilio.ts`.
 - `.env.example` documents the active variables. Set `MANAGE_PASSWORD` to the agreed value only in local/deployment secrets; do not commit it. `RESET_SECRET` and `POSTGRES_*` variables are not used.
 - Provision a new database by applying `schema.sql` directly, for example with the Neon SQL editor or `psql "$DATABASE_URL" -f schema.sql`. Never claim `/api/init-db` performed provisioning.
-- Schema changes must update `schema.sql` and include an explicit rollout/migration plan for existing databases; the current backend requires migrations 001, 002, and 003 in order. Editing idempotent `CREATE TABLE IF NOT EXISTS` definitions alone will not alter deployed tables.
+- Schema changes must update `schema.sql` and include an explicit rollout/migration plan for existing databases; the current backend requires migrations 001 to 004 in order. Editing idempotent `CREATE TABLE IF NOT EXISTS` definitions alone will not alter deployed tables.
 - Never commit `.env`, `.env.local`, connection strings, passwords, session tokens, or Twilio credentials.
 
 ## Backend change conventions

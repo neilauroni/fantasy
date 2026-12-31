@@ -32,6 +32,7 @@ app/
 ├── score/page.tsx      # Drink logging + bottom nav (client component)
 ├── rolls/page.tsx      # Spend saved rolls on powers (client component)
 ├── wheel/page.tsx      # Chaos wheel (client component)
+├── cabo/page.tsx       # Cabo card game and its lobby (client component)
 ├── admin/page.tsx      # Admin console (client component)
 ├── manage/page.tsx     # Team/player management + bottom nav (client component)
 └── api/                # BACKEND — do not modify
@@ -53,6 +54,9 @@ Player-specific drink entry with bottom tab bar. Four quick-add buttons (Beer=1p
 
 ### `/rolls` and `/wheel` — Rolls & Powers
 Teams earn a roll every 30 minutes and can save as many as their place (1st saves 1, 5th saves 5). `/rolls` lists the powers, picks a target, and shows the result; `/wheel` spins the Chaos wheel. The server decides every outcome, and pages only animate to it.
+
+### `/cabo` — Cabo Card Game
+A side game that never affects drinking scores. Each league has one table: anyone can sit down, anyone seated can deal, and late arrivals join the next round. Polls every 1.5s through `useCabo` in `components/cabo.ts`. The server only sends cards this player may see. The dashboard links here and shows who is at the table.
 
 ### `/admin` — Admin Console
 Global-administrator only (`GET /api/auth/me` → `account.isAdmin`; checked before auth state `ready` so an admin with no league persona still gets in). No bottom tab bar. Trigger Happy Hour per league, create blank teams, delete leagues/teams, assign free agents, move/unassign players, and browse registered users via `GET /api/admin/users`.
@@ -79,6 +83,7 @@ Teams:    GET /api/teams?leagueId= | POST { name, leagueId } | DELETE | GET [id]
 Players:  GET /api/players?leagueId= | GET [id] | DELETE manage?id= | PATCH manage { playerId, newTeamId }
 Drinks:   POST /api/drinks | GET [playerId] | GET recent?leagueId= | DELETE
 Powers:   GET /api/powers | POST { power, target_team_id?, request_id }
+Cabo:     GET /api/cabo | POST { action, slot?, slots?, player_id?, their_slot? }
 Events:   GET /api/events/active?leagueId= | POST active?leagueId=
 Admin:    GET /api/admin/users
 ```

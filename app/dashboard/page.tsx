@@ -5,8 +5,9 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import ActionIcon from '@/components/ActionIcon';
+import { lobbyText, useCabo } from '@/components/cabo';
 import HappyHourBanner from '@/components/HappyHourBanner';
-import { BeerIcon, ChevronDown, ChevronRight, DieIcon, ShotIcon, WineIcon } from '@/components/icons';
+import { BeerIcon, CardsIcon, ChevronDown, ChevronRight, DieIcon, ShotIcon, WineIcon } from '@/components/icons';
 import {
   clockTime, describeAction, plural, rollsReady, teamColor, usePowers, type PowerAction,
 } from '@/components/powers';
@@ -85,6 +86,7 @@ export default function DashboardPage() {
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   const { view: powers } = usePowers(10000);
+  const { table: cabo } = useCabo(10000);
   const [recap, setRecap] = useState<Recap | null>(null);
   const recapChecked = useRef(false);
 
@@ -340,6 +342,18 @@ export default function DashboardPage() {
               );
             })}
           </section>
+
+          {cabo && (
+            <Link href="/cabo" className="min-h-[62px] px-4 py-2 rounded-2xl bg-app-card active:bg-app-elevated flex items-center gap-3">
+              <CardsIcon size={26} className={cabo.players.length ? 'text-app-accent' : 'text-label-secondary'} />
+              <span className="flex-1 min-w-0">
+                <span className="block font-semibold">Cabo</span>
+                <span className="block text-sm text-label-secondary truncate">{lobbyText(cabo)}</span>
+              </span>
+              <span className="font-semibold text-app-accent">{cabo.seated ? 'Back to table' : cabo.players.length ? 'Join' : 'Play'}</span>
+              <ChevronRight size={16} className="text-label-secondary" />
+            </Link>
+          )}
 
           {latest.length > 0 && (
             <section aria-label="Latest activity" className="rounded-2xl bg-app-card px-4 pt-2 pb-2.5">

@@ -36,9 +36,16 @@ Migration 002 keeps sessions that had already passed the old 30-day lifetime exp
 
 To roll back, redeploy the previous app. The new tables can stay: drink records are never changed by powers.
 
+### Add the Cabo side game (migration 004)
+
+1. Confirm migration `003_rolls_and_powers` is recorded in `schema_migrations`.
+2. Apply `004_cabo.sql` before deploying the matching app. It only creates `cabo_tables`; running it twice is safe.
+
+To roll back, redeploy the previous app. The table can stay.
+
 ## Fresh database
 
-Apply `schema.sql`; do not also apply migrations `001`, `002` or `003`.
+Apply `schema.sql`; do not also apply migrations `001` to `004`.
 
 ## Rollback
 

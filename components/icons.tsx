@@ -46,6 +46,9 @@ export const ShotIcon = (p: IconProps) => <Icon {...p}><path d="M5 5h14l-2 15H7z
 export const WaterIcon = (p: IconProps) => (
   <Icon {...p}><path d="M12 3c4 5 6 8 6 11a6 6 0 01-12 0c0-3 2-6 6-11z" /></Icon>
 );
+export const CardsIcon = (p: IconProps) => (
+  <Icon {...p}><rect x="8.500" y="3.500" width="11" height="15" rx="2.200" /><path d="M5.500 7v11.300a2.200 2.200 0 002.200 2.200H15" /></Icon>
+);
 export const ChevronRight = (p: IconProps) => <Icon {...p}><path d="M9 5l7 7-7 7" /></Icon>;
 export const ChevronLeft = (p: IconProps) => <Icon {...p}><path d="M15 5l-7 7 7 7" /></Icon>;
 export const ChevronDown = (p: IconProps) => <Icon {...p}><path d="M5 9l7 7 7-7" /></Icon>;

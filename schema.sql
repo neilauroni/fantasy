@@ -144,6 +144,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS water_logs_player_request_unique
   ON water_logs (player_id, request_id) WHERE request_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS water_logs_player_time_idx ON water_logs (player_id, timestamp DESC, id DESC);
 
+CREATE TABLE IF NOT EXISTS cabo_tables (
+  league_id  INTEGER PRIMARY KEY REFERENCES leagues(id) ON DELETE CASCADE,
+  version    INTEGER NOT NULL DEFAULT 0,
+  state      JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version    TEXT PRIMARY KEY,
   applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

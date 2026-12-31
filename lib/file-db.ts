@@ -1,5 +1,6 @@
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
 import { randomInt, randomUUID } from 'crypto';
+import { CABO_RULES, CaboRuleError, emptyTable, playCabo, type CaboMove, type CaboState } from './cabo';
 import type { DrinkType } from './constants';
 import {
   playPower,
@@ -915,6 +916,39 @@ export const fileDb = {
       FROM power_actions WHERE league_id = ${leagueId} ORDER BY id DESC LIMIT ${limit}
     `;
     return rows as unknown as PowerAction[];
+  },
+
+  /** The league's Cabo table, hidden cards included. An abandoned table reads as empty. */
+  async readCabo(leagueId: number): Promise<{ version: number; state: CaboState; nowMs: number }> {
+    const rows = await db()`
+      SELECT version, state, (EXTRACT(EPOCH FROM NOW()) * 1000)::float8 AS now_ms,
+        (EXTRACT(EPOCH FROM updated_at) * 1000)::float8 AS updated_ms
+      FROM cabo_tables WHERE league_id = ${leagueId}
+    `;
+    if (!rows.length) return { version: 0, state: emptyTable(), nowMs: Date.now() };
+    const nowMs = asNumber(rows[0].now_ms);
+    const idle = nowMs - asNumber(rows[0].updated_ms) > CABO_RULES.idleMs;
+    return { version: asNumber(rows[0].version), state: idle ? emptyTable() : rows[0].state as CaboState, nowMs };
+  },
+
+  /** Play one move, retrying when someone else at the table moved first. */
+  async moveCabo(leagueId: number, player: { id: number; name: string }, move: CaboMove) {
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, Math.random() * 40 * Math.min(attempt, 6)));
+      const { version, state, nowMs } = await this.readCabo(leagueId);
+      const next = playCabo(state, player, move, nowMs);
+      const json = JSON.stringify(next);
+      const saved = await db()`
+        INSERT INTO cabo_tables AS c (league_id, version, state)
+        SELECT ${leagueId}, 1, ${json}::jsonb
+        ON CONFLICT (league_id) DO UPDATE
+          SET version = c.version + 1, state = EXCLUDED.state, updated_at = NOW()
+          WHERE c.version = ${version}
+        RETURNING version
+      `;
+      if (saved.length) return { version: asNumber(saved[0].version), state: next, nowMs };
+    }
+    throw new CaboRuleError('Everyone moved at once. Try again.', 'BUSY');
   },
 
   async getActiveEvent(leagueId: number): Promise<Event | null> {
