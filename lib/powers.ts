@@ -4,7 +4,6 @@ import { randomInt } from 'crypto';
 export const POWER_RULES = {
   rollEveryMs: 30 * 60 * 1000,
   startingRolls: 1,
-  maxLimit: 5,
   safeMs: 60 * 60 * 1000,
   cost: { point: 1, attack: 1, coaster: 1, wheel: 1, heist: 3, comeback: 4 },
   point: 1,
@@ -69,10 +68,9 @@ export function placeOf(team: PowerTeam, teams: PowerTeam[]): number {
   return 1 + activeTeams(teams).filter(other => other.score > team.score).length;
 }
 
-/** Most rolls a team can save. Tied teams all get the higher limit. */
+/** Most rolls a team can save: its place, however many teams play. Tied teams all get the higher limit. */
 export function limitOf(team: PowerTeam, teams: PowerTeam[]): number {
-  const count = activeTeams(teams).filter(other => other.id === team.id || other.score >= team.score).length;
-  return Math.min(POWER_RULES.maxLimit, count);
+  return activeTeams(teams).filter(other => other.id === team.id || other.score >= team.score).length;
 }
 
 /**
@@ -188,7 +186,7 @@ export function playPower(
     case 'comeback': {
       const gap = Math.max(...active.map(team => team.score)) - actor.score;
       if ((limitBefore.get(actor.id) ?? 0) < POWER_RULES.comebackMinLimit || gap <= 0) {
-        throw new PowerRuleError('Comeback is for 4th and 5th place', 'NOT_ELIGIBLE');
+        throw new PowerRuleError('Comeback is for 4th place or lower', 'NOT_ELIGIBLE');
       }
       add(actor, Math.min(POWER_RULES.comebackMax, Math.ceil(gap * POWER_RULES.comebackShare)));
       break;

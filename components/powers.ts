@@ -50,10 +50,10 @@ export const COMEBACK_COST = 4;
 
 const COLORS = ['#7FB6F5', '#EBA0BC', '#E5C46B', '#86CBA6', '#E9A177', '#B9A5F0', '#7FD0D3', '#D3B08C'];
 
-/** A stable color per team: league teams in id order walk through the palette. */
+/** A stable color per team: league teams in id order walk through the palette, then spread around the color wheel. */
 export function teamColor(teamId: number, teamIds: number[]): string {
-  const index = [...teamIds].sort((a, b) => a - b).indexOf(teamId);
-  return COLORS[Math.max(0, index) % COLORS.length];
+  const index = Math.max(0, [...teamIds].sort((a, b) => a - b).indexOf(teamId));
+  return COLORS[index] ?? `hsl(${Math.round(index * 137.5) % 360} 60% 72%)`;
 }
 
 export function ordinal(n: number): string {

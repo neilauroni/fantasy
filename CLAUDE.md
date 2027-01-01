@@ -52,7 +52,7 @@ Main experience with bottom tab bar. Polls every 5-10s for teams, recent drinks,
 Player-specific drink entry with bottom tab bar. Four quick-add buttons (Beer=1pt, Wine=2pt, Shot=3pt, Water=0pt). 1.5s cooldown between entries. Shows drink history with delete option. Points multiplied during Happy Hour. Toast notification on drink add.
 
 ### `/rolls` and `/wheel` — Rolls & Powers
-Teams earn a roll every 30 minutes and can save as many as their place (1st saves 1, 5th saves 5). `/rolls` lists the powers, picks a target, and shows the result; `/wheel` spins the Chaos wheel. The server decides every outcome, and pages only animate to it.
+Teams earn a roll every 30 minutes and can save as many as their place (1st saves 1, 6th saves 6, for any number of teams). `/rolls` lists the powers, picks a target, and shows the result; `/wheel` spins the Chaos wheel. The server decides every outcome, and pages only animate to it.
 
 ### `/admin` — Admin Console
 Global-administrator only (`GET /api/auth/me` → `account.isAdmin`; checked before auth state `ready` so an admin with no league persona still gets in). No bottom tab bar. Trigger Happy Hour per league, create blank teams, delete leagues/teams, assign free agents, move/unassign players, and browse registered users via `GET /api/admin/users`.

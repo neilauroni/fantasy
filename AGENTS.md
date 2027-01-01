@@ -69,7 +69,7 @@ Dynamic route parameters are promises in the current Next.js handlers and are aw
 
 - Drink values are server-owned: beer/seltzer = 1 point, wine/mixed drink = 2, shot = 3. Never accept arbitrary points from the client.
 - `POST /api/drinks` also accepts `drink_type: "water"` (0 points); remove one with `DELETE /api/drinks?id=&type=water`.
-- Roll rules live in `lib/powers.ts` (`POWER_RULES`) as pure functions. A team earns a roll every 30 minutes up to its place (1st saves 1, 5th saves 5). There is no scheduler: due rolls are banked on the next request.
+- Roll rules live in `lib/powers.ts` (`POWER_RULES`) as pure functions. A team earns a roll every 30 minutes up to its place (1st saves 1, 6th saves 6, with no cap on the number of teams). There is no scheduler: due rolls are banked on the next request.
 - Powers read the league, compute the result, and write everything in one statement guarded by `league_powers.version`, retrying when another request got there first.
 - Coasters are secret. Never expose a rival's Coaster in a response.
 - An active event multiplies the stored points. Happy hour is manual-only and defaults to 10 minutes at 2x.

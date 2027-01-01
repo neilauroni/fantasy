@@ -117,6 +117,8 @@ export default function RollsPage() {
   };
 
   const targets = stage.kind === 'target' && stage.power === 'heist' ? ahead : rivals;
+  const places = (view?.teams ?? []).map((_, i) => i + 1);
+  const slots = me ? Math.max(me.limit, me.rolls) : 0;
   const canComeback = !!me && me.limit >= COMEBACK_COST && ahead.length > 0;
 
   return (
@@ -145,14 +147,14 @@ export default function RollsPage() {
           )}
 
           {me && (
-            <section aria-label="Rolls saved" className="flex items-center justify-between gap-3 px-1">
+            <section aria-label="Rolls saved" className={`flex px-1 ${slots > 4 ? 'flex-col gap-2.5' : 'items-center justify-between gap-3'}`}>
               <div>
                 <p className="text-[30px] leading-9 font-bold">{rollsReady(me.rolls)}</p>
                 <p className="text-[15px] text-label-secondary">{nextRollText(me)}</p>
               </div>
-              <div aria-hidden="true" className="flex gap-1">
-                {Array.from({ length: Math.max(me.limit, me.rolls) }, (_, i) => (
-                  <DieIcon key={i} size={me.limit > 3 || me.rolls > 3 ? 25 : 34} className={i < me.rolls ? 'text-app-accent' : 'text-app-tertiary'} />
+              <div aria-hidden="true" className="flex flex-wrap gap-1">
+                {Array.from({ length: slots }, (_, i) => (
+                  <DieIcon key={i} size={slots > 3 ? 25 : 34} className={i < me.rolls ? 'text-app-accent' : 'text-app-tertiary'} />
                 ))}
               </div>
             </section>
@@ -168,12 +170,12 @@ export default function RollsPage() {
                 <Option icon={<ShieldIcon size={26} />} title="Coaster" sub={me.coaster ? 'Yours is up and waiting' : 'Blocks the next attack, even offline'} cost={1} disabled={me.rolls < 1 || me.coaster} onClick={() => run('coaster')} />
                 <Option icon={<WheelIcon size={26} />} title="Chaos wheel" sub="From +4 to -2" cost={1} disabled={me.rolls < 1 || rivals.length === 0} href="/wheel" />
                 <Option icon={<MaskIcon size={26} />} title="Heist" sub={ahead.length ? 'Steal 5 from a team ahead of you' : 'Nobody is ahead of you'} cost={HEIST_COST} disabled={me.rolls < HEIST_COST || ahead.length === 0} onClick={() => { setError(''); setStage({ kind: 'target', power: 'heist' }); }} />
-                <Option icon={<UpIcon size={26} />} title="Comeback" sub={canComeback ? 'Close half the gap to first, up to 8' : '4th and 5th place only'} cost={COMEBACK_COST} disabled={me.rolls < COMEBACK_COST || !canComeback} onClick={() => run('comeback')} />
+                <Option icon={<UpIcon size={26} />} title="Comeback" sub={canComeback ? 'Close half the gap to first, up to 8' : '4th place or lower only'} cost={COMEBACK_COST} disabled={me.rolls < COMEBACK_COST || !canComeback} onClick={() => run('comeback')} />
               </section>
               <section aria-label="How many rolls each place can save" className="px-1">
                 <h2 className="text-[15px] font-semibold text-label-secondary mb-2.5">Most you can save, by place</h2>
-                <div className="grid grid-cols-5 gap-2">
-                  {[1, 2, 3, 4, 5].map(n => (
+                <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.min(6, Math.max(3, places.length))}, minmax(0, 1fr))` }}>
+                  {places.map(n => (
                     <div key={n} className={`rounded-xl py-2 text-center ${n === me.limit ? 'bg-app-accent text-app-ink' : 'bg-app-card'}`}>
                       <div className="text-[13px] leading-[17px]">{ordinal(n)}</div>
                       <div className="text-xl leading-[25px] font-bold">{n}</div>
